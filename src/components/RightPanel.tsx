@@ -260,7 +260,7 @@ function VersionInspector({ v }: { v: Version }) {
         </>
       )}
       <H>Bewertungen</H>
-      <div className="text-xs text-ink-300">{v.ratings.length} Passagen bewertet</div>
+      <RatedCount versionId={v.id} n={v.ratings.length} />
       <button className="btn-sm hover:text-red-300" disabled={!v.ratings.length} onClick={() => void S.ask('Alle Bewertungen dieser Version löschen?').then((ok) => ok && S.clearAllRatings(v.id))}><Trash2 size={13} /> Alle Bewertungen löschen</button>
     </div>
   );
@@ -477,4 +477,10 @@ function Help() {
       <div className="text-[11px] text-ink-500">Alle Daten bleiben lokal im Browser (IndexedDB). Es werden keine Audiodateien übertragen.</div>
     </div>
   );
+}
+
+function RatedCount({ versionId, n }: { versionId: string; n: number }) {
+  const liveHere = useStore((s) => s.live?.versionId === versionId);
+  const c = n + (liveHere ? 1 : 0);
+  return <div className="text-xs text-ink-300">{c} {c === 1 ? 'Passage' : 'Passagen'} bewertet{liveHere ? ' (eine läuft noch)' : ''}</div>;
 }

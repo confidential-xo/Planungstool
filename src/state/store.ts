@@ -81,7 +81,7 @@ const set = useStore.setState;
 export function ask(message: string, okLabel = 'Löschen'): Promise<boolean> {
   return new Promise((resolve) => {
     get().confirmReq?.resolve(false);
-    set({ confirmReq: { message, okLabel, resolve: (ok) => { set({ confirmReq: null }); resolve(ok); } } });
+    set({ toast: null, confirmReq: { message, okLabel, resolve: (ok) => { set({ confirmReq: null }); resolve(ok); } } });
   });
 }
 
