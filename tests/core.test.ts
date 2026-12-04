@@ -263,3 +263,13 @@ describe('Rendering', () => {
     expect(maxStep).toBeLessThan(0.1);
   });
 });
+
+import { zipStore, crc32 } from '../src/lib/zip';
+describe('ZIP-Writer', () => {
+  it('erzeugt gültiges ZIP mit korrekter CRC', async () => {
+    expect(crc32(new TextEncoder().encode('123456789'))).toBe(0xcbf43926);
+    const z = new Uint8Array(await (await zipStore('a.wav', new Blob([new Uint8Array([1, 2, 3])]))).arrayBuffer());
+    expect(z.length).toBe(30 + 5 + 3 + 46 + 5 + 22);
+    expect(new DataView(z.buffer).getUint32(0, true)).toBe(0x04034b50);
+  });
+});

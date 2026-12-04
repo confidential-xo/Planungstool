@@ -8,7 +8,7 @@ import { Timeline } from './components/Timeline';
 import { PlayerBar } from './components/PlayerBar';
 import { FinalLane } from './components/FinalLane';
 import { RightPanel } from './components/RightPanel';
-import { ResultDialog, ProjectsDialog, CommentDialog, Toast, Busy } from './components/Dialogs';
+import { ResultDialog, ProjectsDialog, CommentDialog, Toast, Busy, ConfirmDialog } from './components/Dialogs';
 import type { Grade } from './types';
 
 function isTyping(e: KeyboardEvent) {
@@ -27,7 +27,7 @@ function onKey(e: KeyboardEvent) {
   if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); S.redo(); return; }
   if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); void S.save(true); return; }
   if (mod || e.altKey) return;
-  if (st.commentDraft || st.projectsOpen) return;
+  if (st.commentDraft || st.projectsOpen || st.confirmReq) return;
   if (/^[1-6]$/.test(e.key)) { e.preventDefault(); S.rate(Number(e.key) as Grade); return; }
   switch (e.key) {
     case '0': e.preventDefault(); S.closeLive(); break;
@@ -57,7 +57,7 @@ function onKey(e: KeyboardEvent) {
       else if (sel?.kind === 'rating') S.deleteRating(sel.versionId, sel.id);
       else if (sel?.kind === 'section') S.deleteSection(sel.id);
       else if (sel?.kind === 'comment') S.deleteComment(sel.id);
-      else if (sel?.kind === 'clip' && confirm('Passage aus dem finalen Song entfernen?')) S.deleteClip(sel.id);
+      else if (sel?.kind === 'clip') void S.ask('Passage aus dem finalen Song entfernen?', 'Entfernen').then((ok) => ok && S.deleteClip(sel.id));
       break;
     }
   }
@@ -100,6 +100,7 @@ export default function App() {
       <CommentDialog />
       <Toast />
       <Busy />
+      <ConfirmDialog />
       {drag && (
         <div className="pointer-events-none fixed inset-0 z-[300] flex items-center justify-center bg-accent/20 backdrop-blur-sm">
           <div className="rounded-2xl border-2 border-dashed border-accent bg-ink-900/90 px-10 py-8 text-lg font-semibold">MP3-Dateien hier ablegen</div>

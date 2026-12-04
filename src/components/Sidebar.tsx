@@ -74,7 +74,7 @@ function VersionCard({ v, index }: { v: Version; index: number }) {
         <button className="icon-btn-sm" title="Nach oben" disabled={index === 0} onClick={(e) => { e.stopPropagation(); S.moveVersion(v.id, -1); }}><ChevronUp size={13} /></button>
         <button className="icon-btn-sm" title="Nach unten" onClick={(e) => { e.stopPropagation(); S.moveVersion(v.id, 1); }}><ChevronDown size={13} /></button>
         <div className="flex-1" />
-        <button className="icon-btn-sm hover:text-red-400" title="Version entfernen" onClick={(e) => { e.stopPropagation(); if (confirm(`"${v.name}" aus dem Projekt entfernen?`)) void S.removeVersion(v.id); }}><Trash2 size={13} /></button>
+        <button className="icon-btn-sm hover:text-red-400" title="Version entfernen" onClick={(e) => { e.stopPropagation(); void S.ask(`"${v.name}" aus dem Projekt entfernen?`, 'Entfernen').then((ok) => { if (ok) void S.removeVersion(v.id); }); }}><Trash2 size={13} /></button>
       </div>
     </div>
   );

@@ -159,7 +159,7 @@ export function ProjectsDialog() {
                 <div className="text-[11px] text-ink-400">{p.versionCount} Version(en) · zuletzt geändert {new Date(p.updatedAt).toLocaleString('de-DE')}</div>
               </button>
               <button className="icon-btn hover:text-red-400" title="Projekt löschen" onClick={async () => {
-                if (!confirm(`Projekt "${p.name}" inklusive Audiodateien löschen?`)) return;
+                if (!(await S.ask(`Projekt "${p.name}" inklusive Audiodateien löschen?`))) return;
                 await S.deleteProjectById(p.id);
                 setList(await db.listProjects());
                 if (!useStore.getState().project) await S.newProject('Mein Song');
@@ -167,7 +167,9 @@ export function ProjectsDialog() {
             </div>
           ))}
         </div>
-        <div className="text-[11px] text-ink-500">Projekte werden lokal im Browser gespeichert (inkl. Audiodateien, Bewertungen, Kommentare, Struktur und finalem Song).</div>
+        <div className="text-[11px] text-ink-500">{db.persistent
+          ? 'Projekte werden lokal im Browser gespeichert (inkl. Audiodateien, Bewertungen, Kommentare, Struktur und finalem Song).'
+          : 'Dauerhafte Speicherung ist in dieser Ansicht nicht verfügbar: Projekte bleiben nur bis zum Schließen der Seite erhalten. Exportiere den finalen Song vorher.'}</div>
       </div>
     </Modal>
   );
@@ -209,6 +211,32 @@ export function Toast() {
   if (!t) return null;
   const cls = t.kind === 'error' ? 'border-red-500/50 bg-red-950' : t.kind === 'warn' ? 'border-orange-500/50 bg-orange-950' : 'border-ink-600 bg-ink-800';
   return <div className={`fixed bottom-6 left-1/2 z-[200] -translate-x-1/2 rounded-xl border px-4 py-2.5 text-sm shadow-2xl ${cls}`} data-testid="toast">{t.text}</div>;
+}
+
+export function ConfirmDialog() {
+  const req = useStore((s) => s.confirmReq);
+  useEffect(() => {
+    if (!req) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); req.resolve(false); }
+      else if (e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); req.resolve(true); }
+      else e.stopImmediatePropagation();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [req]);
+  if (!req) return null;
+  return (
+    <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/60 p-6 backdrop-blur-sm" onMouseDown={() => req.resolve(false)} data-testid="confirm-dialog">
+      <div className="w-full max-w-sm rounded-2xl border border-ink-600 bg-ink-850 p-5 shadow-2xl" role="alertdialog" aria-modal="true" onMouseDown={(e) => e.stopPropagation()}>
+        <div className="mb-4 text-sm text-ink-100">{req.message}</div>
+        <div className="flex justify-end gap-2">
+          <button className="btn-sm" onClick={() => req.resolve(false)} data-testid="confirm-cancel">Abbrechen</button>
+          <button className="btn-sm border-red-500/60 bg-red-600/80 text-white hover:bg-red-600" autoFocus onClick={() => req.resolve(true)} data-testid="confirm-ok">{req.okLabel}</button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export function Busy() {

@@ -215,7 +215,7 @@ function ClipInspector({ id }: { id: string }) {
           S.splitClipAtFinal(c.id, pos > lay.start && pos < lay.end ? pos : (lay.start + lay.end) / 2);
         }}><Scissors size={13} /> Teilen</button>
         {clips[idx + 1]?.versionId === c.versionId && <button className="btn-sm" onClick={() => S.mergeClipWithNext(c.id)}><Merge size={13} /> Mit nächstem verbinden</button>}
-        <button className="btn-sm hover:text-red-300" onClick={() => { if (confirm('Diese Passage aus dem finalen Song entfernen?')) S.deleteClip(c.id); }}><Trash2 size={13} /> Entfernen</button>
+        <button className="btn-sm hover:text-red-300" onClick={() => void S.ask('Diese Passage aus dem finalen Song entfernen?', 'Entfernen').then((ok) => ok && S.deleteClip(c.id))}><Trash2 size={13} /> Entfernen</button>
       </div>
     </div>
   );
@@ -261,7 +261,7 @@ function VersionInspector({ v }: { v: Version }) {
       )}
       <H>Bewertungen</H>
       <div className="text-xs text-ink-300">{v.ratings.length} Passagen bewertet</div>
-      <button className="btn-sm hover:text-red-300" disabled={!v.ratings.length} onClick={() => { if (confirm('Alle Bewertungen dieser Version löschen?')) S.clearAllRatings(v.id); }}><Trash2 size={13} /> Alle Bewertungen löschen</button>
+      <button className="btn-sm hover:text-red-300" disabled={!v.ratings.length} onClick={() => void S.ask('Alle Bewertungen dieser Version löschen?').then((ok) => ok && S.clearAllRatings(v.id))}><Trash2 size={13} /> Alle Bewertungen löschen</button>
     </div>
   );
 }

@@ -12,6 +12,7 @@ import { analyzeBuffer, alignVersions, detectStructure as detectStructureW, isIn
 import { composeBest, refreshFlags, retargetClip, moveCut as moveCutFn, splitClip as splitClipFn, mergeWithNext, analyzeTransitions, type TransitionWarning } from '../lib/compose';
 import { renderFinal, rmsDb, clipLayout, type SourceAudio } from '../audio/render';
 import { encodeWav } from '../audio/wav';
+import { zipStore } from '../lib/zip';
 
 export type Selection =
   | { kind: 'rating'; versionId: string; id: string }
@@ -31,6 +32,7 @@ interface State {
   future: Project[];
   saveState: 'saved' | 'dirty' | 'saving';
   busy: string | null;
+  confirmReq: { message: string; okLabel: string; resolve: (ok: boolean) => void } | null;
   tasks: Record<string, Task>;
   toast: { text: string; kind: 'info' | 'warn' | 'error'; at: number } | null;
   selection: Selection;
@@ -54,6 +56,7 @@ export const useStore = create<State>(() => ({
   future: [],
   saveState: 'saved',
   busy: null,
+  confirmReq: null,
   tasks: {},
   toast: null,
   selection: null,
@@ -73,6 +76,14 @@ export const useStore = create<State>(() => ({
 
 const get = useStore.getState;
 const set = useStore.setState;
+
+/** Eigener Bestätigungsdialog (window.confirm ist in eingebetteten Ansichten gesperrt). */
+export function ask(message: string, okLabel = 'Löschen'): Promise<boolean> {
+  return new Promise((resolve) => {
+    get().confirmReq?.resolve(false);
+    set({ confirmReq: { message, okLabel, resolve: (ok) => { set({ confirmReq: null }); resolve(ok); } } });
+  });
+}
 
 export function toast(text: string, kind: 'info' | 'warn' | 'error' = 'info') {
   set({ toast: { text, kind, at: Date.now() } });
@@ -108,7 +119,7 @@ export async function save(explicit = false) {
   set({ saveState: 'saving' });
   try {
     await db.saveProject(p);
-    localStorage.setItem('songfusion:last', p.id);
+    db.ls.set('songfusion:last', p.id);
     if (get().project === p) set({ saveState: 'saved' });
     else set({ saveState: 'dirty' });
     if (explicit) toast('Projekt gespeichert');
@@ -193,7 +204,7 @@ export async function openProject(id: string) {
   // Migration fehlender Felder
   p.settings = { ...defaultProject().settings, ...p.settings };
   set({ project: p, saveState: 'saved', projectsOpen: false, busy: 'Lade Audiodateien …', activeVersionId: p.versions[0]?.id ?? null });
-  localStorage.setItem('songfusion:last', p.id);
+  db.ls.set('songfusion:last', p.id);
   try {
     await Promise.all(
       p.versions.map(async (v) => {
@@ -224,7 +235,7 @@ export async function deleteProjectById(id: string) {
   if (get().project?.id === id) {
     resetRuntime();
     set({ project: null });
-    localStorage.removeItem('songfusion:last');
+    db.ls.remove('songfusion:last');
   }
 }
 
@@ -233,7 +244,7 @@ export async function boot() {
   if (booted) return;
   booted = true;
   await db.requestPersistence();
-  const last = localStorage.getItem('songfusion:last');
+  const last = db.ls.get('songfusion:last');
   const list = await db.listProjects();
   const target = list.find((x) => x.id === last) ?? list[0];
   if (target) await openProject(target.id);
@@ -629,16 +640,16 @@ export function flushOnUnload() {
   if (live && project) {
     const v = versionById(live.versionId);
     const end = Math.min(v?.duration ?? 0, engine.source?.kind === 'version' && engine.source.id === live.versionId ? engine.position() : live.start);
-    if (end - live.start > 0.05) localStorage.setItem('songfusion:pendingLive', JSON.stringify({ projectId: project.id, versionId: live.versionId, start: live.start, end, grade: live.grade }));
+    if (end - live.start > 0.05) db.ls.set('songfusion:pendingLive', JSON.stringify({ projectId: project.id, versionId: live.versionId, start: live.start, end, grade: live.grade }));
     closeLive(end);
   }
   void save();
 }
 
 function restorePendingLive(projectId: string) {
-  const raw = localStorage.getItem('songfusion:pendingLive');
+  const raw = db.ls.get('songfusion:pendingLive');
   if (!raw) return;
-  localStorage.removeItem('songfusion:pendingLive');
+  db.ls.remove('songfusion:pendingLive');
   try {
     const x = JSON.parse(raw) as { projectId: string; versionId: string; start: number; end: number; grade: Grade };
     if (x.projectId !== projectId) return;
@@ -949,7 +960,25 @@ export function updateSettings(patch: Partial<Project['settings']>) {
 
 // ---------------------------------------------------------------- Export
 
-function download(blob: Blob, name: string) {
+type DownloadsNs = { save: (r: { filename: string; data: Blob }) => Promise<unknown> };
+/** Download-Schnittstelle der Artefakt-Umgebung (claude.ai), sonst null. */
+export function hostDownloads(): Promise<DownloadsNs | null> {
+  const c = (window as unknown as { claude?: { use?: (n: string) => Promise<unknown> } }).claude;
+  if (!c?.use) return Promise.resolve(null);
+  return c.use('downloads').then((d) => (d as DownloadsNs) ?? null, () => null);
+}
+
+async function download(blob: Blob, name: string): Promise<boolean> {
+  const host = await hostDownloads();
+  if (host) {
+    try { await host.save({ filename: name, data: blob }); return true; }
+    catch (e) {
+      const code = (e as { code?: string })?.code;
+      if (code === 'declined') toast('Speichern abgebrochen', 'warn');
+      else toast('Datei konnte hier nicht gespeichert werden (' + (code ?? 'unbekannt') + ')', 'error');
+      return false;
+    }
+  }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = name;
@@ -957,6 +986,7 @@ function download(blob: Blob, name: string) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  return true;
 }
 
 export async function exportFinal(format: 'mp3' | 'wav', quality: number) {
@@ -969,8 +999,12 @@ export async function exportFinal(format: 'mp3' | 'wav', quality: number) {
     set({ busy: 'Erzeuge WAV …' });
     try {
       await new Promise((r) => setTimeout(r, 20));
-      download(encodeWav([L, R], buf.sampleRate, quality === 24 ? 24 : 16), base + '.wav');
-      toast('WAV exportiert');
+      const wav = encodeWav([L, R], buf.sampleRate, quality === 24 ? 24 : 16);
+      // In der Artefakt-Ansicht sind .wav-Downloads nicht erlaubt -> WAV unkomprimiert in ein ZIP packen.
+      const ok = (await hostDownloads())
+        ? await download(await zipStore(base + '.wav', wav), base + ' (WAV).zip')
+        : await download(wav, base + '.wav');
+      if (ok) toast('WAV exportiert');
     } finally { set({ busy: null }); }
     return;
   }
@@ -985,8 +1019,7 @@ export async function exportFinal(format: 'mp3' | 'wav', quality: number) {
       w.onerror = (e) => { reject(new Error(e.message)); w.terminate(); };
       w.postMessage({ left: L.slice(), right: R.slice(), sampleRate: buf.sampleRate, kbps: quality });
     });
-    download(blob, base + '.mp3');
-    toast('MP3 exportiert');
+    if (await download(blob, base + '.mp3')) toast('MP3 exportiert');
   } catch (e) {
     toast('MP3-Export fehlgeschlagen: ' + (e as Error).message, 'error');
   } finally { set({ busy: null }); }
