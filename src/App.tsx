@@ -8,6 +8,8 @@ import { Timeline } from './components/Timeline';
 import { PlayerBar } from './components/PlayerBar';
 import { FinalLane } from './components/FinalLane';
 import { RightPanel } from './components/RightPanel';
+import { MobileNav, MobileSheet, SelectionBar } from './components/Mobile';
+import { useIsMobile } from './components/hooks';
 import { ResultDialog, ProjectsDialog, CommentDialog, Toast, Busy, ConfirmDialog } from './components/Dialogs';
 import type { Grade } from './types';
 
@@ -65,36 +67,44 @@ function onKey(e: KeyboardEvent) {
 
 export default function App() {
   const project = useStore((s) => s.project);
+  const mobile = useIsMobile();
   const [drag, setDrag] = useState(false);
 
   useEffect(() => {
     void S.boot();
     window.addEventListener('keydown', onKey);
     const unlock = () => void engine.resume();
+    // iOS: Web Audio auch bei Stummschalter wiedergeben (falls unterstützt)
+    try { const as = (navigator as unknown as { audioSession?: { type: string } }).audioSession; if (as) as.type = 'playback'; } catch { /* optional */ }
     window.addEventListener('pointerdown', unlock);
+    window.addEventListener('touchend', unlock);
+    window.addEventListener('click', unlock);
     const beforeUnload = () => S.flushOnUnload();
     window.addEventListener('beforeunload', beforeUnload);
     window.addEventListener('pagehide', beforeUnload);
-    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('pointerdown', unlock); window.removeEventListener('beforeunload', beforeUnload); window.removeEventListener('pagehide', beforeUnload); };
+    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('pointerdown', unlock); window.removeEventListener('touchend', unlock); window.removeEventListener('click', unlock); window.removeEventListener('beforeunload', beforeUnload); window.removeEventListener('pagehide', beforeUnload); };
   }, []);
 
-  if (!project) return <div className="flex h-screen items-center justify-center text-ink-400">SongFusion wird geladen …</div>;
+  if (!project) return <div className="flex h-[100dvh] items-center justify-center text-ink-400">SongFusion wird geladen …</div>;
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-ink-950 text-ink-100"
+    <div className="flex h-[100dvh] flex-col overflow-hidden bg-ink-950 text-ink-100"
       onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDrag(true); } }}
       onDragLeave={(e) => { if (e.currentTarget === e.target) setDrag(false); }}
       onDrop={(e) => { e.preventDefault(); setDrag(false); void S.addFiles(Array.from(e.dataTransfer.files)); }}>
       <TopBar />
       <div className="flex min-h-0 flex-1">
-        <Sidebar />
+        {!mobile && <Sidebar />}
         <main className="flex min-w-0 flex-1 flex-col">
           <div className="min-h-0 flex-1"><Timeline /></div>
+          {mobile && <SelectionBar />}
           <PlayerBar />
           <FinalLane />
         </main>
-        <RightPanel />
+        {!mobile && <RightPanel />}
       </div>
+      {mobile && <MobileNav />}
+      {mobile && <MobileSheet />}
       <ResultDialog />
       <ProjectsDialog />
       <CommentDialog />

@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { Play, Scissors, Trash2, Merge, Check, RefreshCw, Wand2, Plus, AlertTriangle, Ban, Scale, HelpCircle } from 'lucide-react';
 import * as S from '../state/store';
 import { useStore } from '../state/store';
+import { MQ } from './hooks';
 import { engine } from '../audio/engine';
 import { GRADES, GRADE_INFO, SECTION_INFO, gradeColor } from '../lib/grades';
 import { fmtTime } from '../lib/util';
@@ -11,12 +12,12 @@ import { versionScore } from '../lib/compose';
 import { clipLayout } from '../audio/render';
 import type { Grade, Project, SectionKind, Version } from '../types';
 
-export function RightPanel() {
+export function RightPanel({ embedded = false }: { embedded?: boolean }) {
   const tab = useStore((s) => s.rightTab);
   const tabs: [typeof tab, string][] = [['inspector', 'Inspektor'], ['summary', 'Übersicht'], ['comments', 'Kommentare'], ['help', 'Hilfe']];
   return (
-    <aside className="flex w-[340px] shrink-0 flex-col border-l border-ink-700 bg-ink-950">
-      <div className="flex border-b border-ink-700">
+    <aside className={embedded ? 'flex min-h-0 flex-1 flex-col' : 'flex w-[340px] shrink-0 flex-col border-l border-ink-700 bg-ink-950'}>
+      <div className={`flex border-b border-ink-700 ${embedded ? 'hidden' : ''}`}>
         {tabs.map(([k, l]) => (
           <button key={k} data-testid={`tab-${k}`} onClick={() => useStore.setState({ rightTab: k })}
             className={`flex-1 px-2 py-2.5 text-xs font-semibold ${tab === k ? 'border-b-2 border-accent text-white' : 'text-ink-400 hover:text-ink-200'}`}>{l}</button>
@@ -453,6 +454,24 @@ function Comments() {
 }
 
 function Help() {
+  const touch = typeof window !== 'undefined' && window.matchMedia(MQ).matches;
+  const touchRows: [string, string][] = [
+    ['Tippen in Spur', 'An diese Stelle springen'], ['Wischen', 'Zeitleiste scrollen'], ['Zwei Finger', 'Zoomen'],
+    ['1 – 6 antippen', 'Bewertung ab aktueller Position starten'], ['Ende', 'Laufende Bewertung beenden'],
+    ['A⇄B', 'A/B-Wechsel an gleicher Songstelle'],
+    ['Fläche antippen', 'Bewertung/Abschnitt/Passage auswählen, dann ziehen (Ränder = Länge)'],
+    ['„Bereich“', 'Mit dem Finger einen Bereich wählen, dann Note antippen'],
+    ['„Ausrichten“', 'Spur mit dem Finger verschieben'], ['⋮ Menü', 'Hochladen, Projekte, Speichern, Export'],
+  ];
+  if (touch) return (
+    <div className="space-y-3">
+      <H>Bedienung am Handy</H>
+      <table className="w-full text-xs">
+        <tbody>{touchRows.map(([k, d]) => <tr key={k} className="border-t border-ink-800"><td className="whitespace-nowrap py-2 pr-2 font-semibold text-ink-100">{k}</td><td className="text-ink-300">{d}</td></tr>)}</tbody>
+      </table>
+      <div className="text-[11px] text-ink-500">Tipp: Das Handy nicht stumm schalten bzw. Lautstärke prüfen. Viele lange Versionen brauchen viel Arbeitsspeicher; am Handy sind 2–4 Versionen ideal.</div>
+    </div>
+  );
   const rows: [string, string][] = [
     ['Leertaste', 'Play / Pause'], ['1 – 6', 'Bewertung ab aktueller Position starten'], ['0', 'Laufende Bewertung beenden'],
     ['Tab', 'A/B-Wechsel an gleicher Songstelle'], ['← / →', '5 s zurück / vor (mit Shift: 1 s)'], ['↑ / ↓', 'Vorherige / nächste Version'],

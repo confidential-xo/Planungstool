@@ -25,3 +25,26 @@ export function usePosition(fps = 20) {
   }, [fps]);
   return pos;
 }
+
+/** Handy: schmal (Hochformat) oder niedrig mit Touch (Querformat) */
+export const MQ = '(max-width: 767px), (max-height: 500px) and (pointer: coarse)';
+/** true auf schmalen Bildschirmen (Handy) */
+export function useIsMobile() {
+  return useSyncExternalStore(
+    (cb) => { const m = window.matchMedia(MQ); m.addEventListener('change', cb); return () => m.removeEventListener('change', cb); },
+    () => window.matchMedia(MQ).matches,
+  );
+}
+
+/**
+ * Tipp-Erkennung für Touch: ruft cb nur auf, wenn der Finger ohne nennenswerte
+ * Bewegung losgelassen wird (Wischen/Scrollen löst nichts aus).
+ */
+export function onTap(e: { clientX: number; clientY: number; pointerId: number }, cb: () => void) {
+  const x0 = e.clientX, y0 = e.clientY, id = e.pointerId;
+  const done = () => { window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', cancel); };
+  const up = (ev: PointerEvent) => { if (ev.pointerId !== id) return; done(); if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 10) cb(); };
+  const cancel = (ev: PointerEvent) => { if (ev.pointerId === id) done(); };
+  window.addEventListener('pointerup', up);
+  window.addEventListener('pointercancel', cancel);
+}

@@ -3,7 +3,7 @@
 @tailwind utilities;
 
 html, body, #root { height: 100%; }
-body { font-family: Inter, system-ui, 'Segoe UI', Roboto, sans-serif; -webkit-font-smoothing: antialiased; user-select: none; }
+body { font-family: Inter, system-ui, 'Segoe UI', Roboto, sans-serif; -webkit-font-smoothing: antialiased; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; overscroll-behavior: none; -webkit-touch-callout: none; }
 input, textarea { user-select: text; }
 
 @layer components {
@@ -27,3 +27,19 @@ kbd { @apply rounded border border-ink-600 bg-ink-800 px-1 font-mono text-[10px]
 
 @keyframes pulse-slow { 0%, 100% { filter: brightness(1); } 50% { filter: brightness(1.35); } }
 .animate-pulse-slow { animation: pulse-slow 1.4s ease-in-out infinite; }
+
+/* Aktionen, die am Desktop erst beim Überfahren erscheinen – auf Touch-Geräten immer sichtbar */
+.hover-actions { display: none; }
+.group:hover .hover-actions { display: flex; }
+@media (orientation: landscape) { :root { --nav-h: 44px; } }
+@media (hover: none) { .hover-actions { display: flex; } }
+
+/* Handy: größere Bedienelemente, 16px in Eingabefeldern verhindert das Auto-Zoomen von iOS */
+@media (max-width: 767px), (max-height: 500px) and (pointer: coarse) {
+  input, select, textarea { font-size: 16px !important; }
+  .icon-btn { height: 2.5rem; width: 2.5rem; }
+  .icon-btn-sm { height: 2.25rem; width: 2.25rem; }
+  .btn-sm { padding: 0.45rem 0.6rem; font-size: 0.8rem; }
+  .btn-xs { padding: 0.35rem 0.55rem; font-size: 0.75rem; }
+  .sf-scroll::-webkit-scrollbar { width: 4px; height: 4px; }
+}

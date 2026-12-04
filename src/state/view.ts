@@ -7,8 +7,12 @@ interface View {
   scrollLeft: number;
   viewport: number;
   follow: boolean;
+  /** Berührungsmodus (Handy): normal, Bereich wählen, Spur ausrichten */
+  mode: 'normal' | 'range' | 'align';
+  /** geöffnetes Handy-Blatt */
+  sheet: null | 'versions' | 'panel';
 }
-export const useView = create<View>(() => ({ scrollLeft: 0, viewport: 1000, follow: true }));
+export const useView = create<View>(() => ({ scrollLeft: 0, viewport: 1000, follow: true, mode: 'normal', sheet: null }));
 
 export const LABEL_W = 0; // Spurbeschriftung liegt als Overlay über der Spur
 

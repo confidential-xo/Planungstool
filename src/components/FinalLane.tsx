@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as RPE } from 'react';
-import { AlertTriangle, HelpCircle, Pause, Play, Scale, Sparkles, Ban } from 'lucide-react';
+import { AlertTriangle, HelpCircle, Pause, Play, Scale, Sparkles, Ban, ChevronDown, ChevronUp } from 'lucide-react';
 import * as S from '../state/store';
 import { useStore } from '../state/store';
 import { useView, useGeometry } from '../state/view';
@@ -9,9 +9,10 @@ import { Waveform } from './Waveform';
 import { startDrag } from './Timeline';
 import { fmtTime } from '../lib/util';
 import { gradeColor } from '../lib/grades';
-import { useEngine } from './hooks';
+import { useEngine, useIsMobile, onTap } from './hooks';
 
 const LANE_H = 84;
+const LANE_H_MOBILE = 64;
 
 export function FinalLane() {
   const project = useStore((s) => s.project)!;
@@ -27,6 +28,10 @@ export function FinalLane() {
   const lay = clipLayout(clips);
   const total = finalDuration(clips);
   const isFinalPlaying = eng.playing && eng.source?.kind === 'final';
+  const mobile = useIsMobile();
+  // Querformat am Handy: finalen Song zunächst eingeklappt, damit die Spuren Platz haben
+  const [collapsed, setCollapsed] = useState(() => window.matchMedia('(orientation: landscape) and (max-height: 500px)').matches);
+  const LH = mobile ? LANE_H_MOBILE : LANE_H;
 
   // Render bei Änderungen (entprellt)
   useEffect(() => {
@@ -49,14 +54,16 @@ export function FinalLane() {
   const onBgDown = (e: RPE<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const t = t0 + (e.clientX - rect.left) / pps;
-    if (t >= 0 && t <= total) void S.seekFinal(t);
+    if (t < 0 || t > total) return;
+    if (e.pointerType === 'touch') onTap(e, () => void S.seekFinal(t));
+    else void S.seekFinal(t);
   };
 
   const beginCut = (e: RPE, i: number) => {
     e.stopPropagation();
-    startDrag(e, (dx) => setCutDrag({ i, dt: dx / pps }), (dx) => {
+    startDrag(e, (dx) => setCutDrag({ i, dt: dx / pps }), (dx, _ev, cancelled) => {
       setCutDrag(null);
-      if (Math.abs(dx) > 1) S.moveCutTo(i, clips[i].refStart + dx / pps);
+      if (!cancelled && Math.abs(dx) > 1) S.moveCutTo(i, clips[i].refStart + dx / pps);
     });
   };
 
@@ -65,33 +72,39 @@ export function FinalLane() {
 
   return (
     <div className="flex shrink-0 flex-col border-t border-ink-700 bg-ink-950" data-testid="final-lane">
-      <div className="flex items-center gap-3 px-3 py-1.5 text-xs">
-        <span className="flex items-center gap-1.5 font-semibold uppercase tracking-wider text-ink-200"><Sparkles size={14} className="text-accent-400" /> Finaler Song</span>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5 text-xs">
+        {mobile && clips.length > 0 ? (
+          <button className="flex items-center gap-1.5 font-semibold uppercase tracking-wider text-ink-200" onClick={() => setCollapsed((c) => !c)} aria-expanded={!collapsed} data-testid="final-toggle">
+            <Sparkles size={14} className="text-accent-400" /> Finaler Song {collapsed ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+          </button>
+        ) : (
+          <span className="flex items-center gap-1.5 font-semibold uppercase tracking-wider text-ink-200"><Sparkles size={14} className="text-accent-400" /> Finaler Song</span>
+        )}
         {clips.length > 0 ? (
           <>
             <button className="btn-sm" onClick={() => void S.toggleFinal()} data-testid="play-final">
               {isFinalPlaying ? <Pause size={13} /> : <Play size={13} />} {isFinalPlaying ? 'Pause' : 'Final abspielen'}
             </button>
-            <span className="font-mono text-ink-300">{fmtTime(total, true)} · {clips.length} Passagen</span>
+            <span className="font-mono text-ink-300">{fmtTime(total, true)} · {clips.length} {clips.length === 1 ? 'Passage' : 'Passagen'}</span>
             {warnings.filter((w) => w.severity === 'warn').length > 0 && (
               <button className="flex items-center gap-1 text-orange-300 hover:underline" onClick={() => useStore.setState({ resultOpen: true })}>
-                <AlertTriangle size={13} /> {warnings.filter((w) => w.severity === 'warn').length} Übergangswarnung(en)
+                <AlertTriangle size={13} /> {warnings.filter((w) => w.severity === 'warn').length}{mobile ? '' : ' Übergangswarnung(en)'}
               </button>
             )}
-            <button className="text-ink-300 hover:text-white hover:underline" onClick={() => useStore.setState({ resultOpen: true })}>Ergebnisbericht</button>
+            <button className="text-ink-300 hover:text-white hover:underline" onClick={() => useStore.setState({ resultOpen: true })}>{mobile ? 'Bericht' : 'Ergebnisbericht'}</button>
             <span className="ml-auto flex items-center gap-2 text-ink-400">
-              Crossfade alle
+              {mobile ? 'Fade' : 'Crossfade alle'}
               <select className="input-sm" value={project.settings.defaultCrossfadeMs} onChange={(e) => S.setAllCrossfades(Number(e.target.value) / 1000)}>
                 {[0, 10, 30, 60, 80, 120, 200, 400, 800].map((ms) => <option key={ms} value={ms}>{ms} ms</option>)}
               </select>
             </span>
           </>
         ) : (
-          <span className="text-ink-400">Noch nicht erstellt – bewerte die Versionen und klicke auf „Besten Song erstellen“.</span>
+          <span className="text-ink-400">{mobile ? 'Noch nicht erstellt – bewerten, dann „Erstellen“.' : 'Noch nicht erstellt – bewerte die Versionen und klicke auf „Besten Song erstellen“.'}</span>
         )}
       </div>
-      <div ref={scrollRef} className="sf-scroll relative overflow-x-auto overflow-y-hidden" style={{ height: LANE_H + 14 }}>
-        <div className="relative" style={{ width, height: LANE_H }}>
+      <div ref={scrollRef} className={`sf-scroll relative overflow-x-auto overflow-y-hidden overscroll-contain ${mobile && (!clips.length || collapsed) ? 'hidden' : ''}`} style={{ height: LH + 14, touchAction: 'pan-x' }}>
+        <div className="relative" style={{ width, height: LH }}>
           <div className="absolute inset-0" onPointerDown={onBgDown} />
           {lay.map((it, i) => {
             const v = S.versionById(it.clip.versionId);
@@ -106,7 +119,11 @@ export function FinalLane() {
               <div key={it.clip.id} data-testid="final-clip" data-version={v?.name}
                 className={`absolute top-1 bottom-1 cursor-pointer overflow-hidden rounded-md border ${sel ? 'border-white ring-2 ring-white/70 z-[2]' : 'border-black/40'}`}
                 style={{ left: x(start), width: Math.max(2, dur * pps - 1), background: `${v?.color ?? '#666'}33` }}
-                onPointerDown={(e) => { e.stopPropagation(); useStore.setState({ selection: { kind: 'clip', id: it.clip.id }, rightTab: 'inspector' }); }}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  const pick = () => useStore.setState({ selection: { kind: 'clip', id: it.clip.id }, rightTab: 'inspector' });
+                  if (e.pointerType === 'touch') onTap(e, pick); else pick();
+                }}
                 onDoubleClick={() => void S.previewClip(it.clip.id)}
                 title={`${v?.name} · ${fmtTime(it.clip.srcStart, true)}–${fmtTime(it.clip.srcEnd, true)} (Quelle)\nDoppelklick: vorhören`}>
                 <div className="absolute left-0 right-0 top-0 h-1" style={{ background: v?.color }} />
@@ -125,7 +142,7 @@ export function FinalLane() {
               </div>
             );
           })}
-          {finalBuffer && <div className="pointer-events-none absolute inset-0 opacity-80"><Waveform versionId="__final" origin={0} t0={t0} pps={pps} height={LANE_H} color="#c4b5fd" buffer={finalBuffer} /></div>}
+          {finalBuffer && <div className="pointer-events-none absolute inset-0 opacity-80"><Waveform versionId="__final" origin={0} t0={t0} pps={pps} height={LH} color="#c4b5fd" buffer={finalBuffer} /></div>}
           {/* Schnittpunkte */}
           {lay.slice(1).map((it, k) => {
             const i = k + 1;
@@ -133,7 +150,7 @@ export function FinalLane() {
             const hasWarn = ws?.some((w) => w.severity === 'warn');
             const xx = x(it.start + (cutDrag?.i === i ? cutDrag.dt : 0));
             return (
-              <div key={'cut' + it.clip.id} className="group absolute top-0 z-[3] h-full w-3 -translate-x-1/2 cursor-ew-resize" style={{ left: xx }} onPointerDown={(e) => beginCut(e, i)}
+              <div key={'cut' + it.clip.id} className={`group absolute top-0 z-[3] h-full ${mobile ? 'w-6' : 'w-3'} -translate-x-1/2 cursor-ew-resize`} style={{ left: xx, touchAction: 'none' }} onPointerDown={(e) => beginCut(e, i)}
                 title={`Schnittpunkt verschieben${ws ? '\n' + ws.map((w) => '• ' + w.message).join('\n') : ''}`}>
                 <div className={`mx-auto h-full w-0.5 ${hasWarn ? 'bg-orange-400' : 'bg-white/60'} group-hover:bg-white`} />
                 {ws && (

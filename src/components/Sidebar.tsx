@@ -5,13 +5,26 @@ import { fmtTime } from '../lib/util';
 import { GRADE_INFO } from '../lib/grades';
 import { taskLabel } from './Timeline';
 import type { Grade, Version } from '../types';
+import { useRef } from 'react';
+import { Upload } from 'lucide-react';
 
-export function Sidebar() {
+function UploadSmall() {
+  const ref = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <button className="btn-sm" onClick={() => ref.current?.click()}><Upload size={13} /> Hinzufügen</button>
+      <input ref={ref} type="file" accept="audio/*,.mp3" multiple hidden onChange={(e) => { const f = Array.from(e.target.files ?? []); e.target.value = ''; void S.addFiles(f); }} />
+    </>
+  );
+}
+
+export function Sidebar({ embedded = false }: { embedded?: boolean }) {
   const project = useStore((s) => s.project)!;
   return (
-    <aside className="flex w-[260px] shrink-0 flex-col border-r border-ink-700 bg-ink-950">
+    <aside className={embedded ? 'flex min-h-0 flex-1 flex-col' : 'flex w-[260px] shrink-0 flex-col border-r border-ink-700 bg-ink-950'}>
       <div className="flex items-center justify-between px-3 pb-2 pt-3">
         <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-400">Songversionen ({project.versions.length})</div>
+        {embedded && <UploadSmall />}
       </div>
       <div className="sf-scroll flex-1 space-y-1.5 overflow-y-auto px-2 pb-3" data-testid="version-list">
         {project.versions.map((v, i) => <VersionCard key={v.id} v={v} index={i} />)}
@@ -21,9 +34,15 @@ export function Sidebar() {
           </div>
         )}
       </div>
-      <div className="border-t border-ink-800 p-3 text-[10px] leading-relaxed text-ink-500">
-        <b className="text-ink-400">Tipps:</b> Klick in Spur = springen · <kbd>Alt</kbd>+Ziehen = Spur manuell ausrichten · <kbd>Shift</kbd>+Ziehen = Bereich wählen · <kbd>Tab</kbd> = A/B
-      </div>
+      {embedded ? (
+        <div className="border-t border-ink-800 p-3 text-[11px] leading-relaxed text-ink-500">
+          <b className="text-ink-400">Tipps:</b> Tippen in Spur = springen · Wischen = scrollen · zwei Finger = zoomen · „Bereich“ und „Ausrichten“ in der Player-Leiste
+        </div>
+      ) : (
+        <div className="border-t border-ink-800 p-3 text-[10px] leading-relaxed text-ink-500">
+          <b className="text-ink-400">Tipps:</b> Klick in Spur = springen · <kbd>Alt</kbd>+Ziehen = Spur manuell ausrichten · <kbd>Shift</kbd>+Ziehen = Bereich wählen · <kbd>Tab</kbd> = A/B
+        </div>
+      )}
     </aside>
   );
 }
@@ -68,7 +87,7 @@ function VersionCard({ v, index }: { v: Version; index: number }) {
           return <div key={g} style={{ width: `${(sec / v.duration) * 100}%`, background: GRADE_INFO[g].color }} />;
         })}
       </div>
-      <div className="mt-1.5 hidden items-center gap-0.5 group-hover:flex">
+      <div className="hover-actions mt-1.5 items-center gap-0.5">
         {!isRef && <button className="icon-btn-sm" title="Als Referenz festlegen" onClick={(e) => { e.stopPropagation(); void S.setReference(v.id); }}><Star size={13} /></button>}
         {!isRef && <button className="icon-btn-sm" title="Automatisch synchronisieren" onClick={(e) => { e.stopPropagation(); void S.autoAlign(v.id); }}><RefreshCw size={13} /></button>}
         <button className="icon-btn-sm" title="Nach oben" disabled={index === 0} onClick={(e) => { e.stopPropagation(); S.moveVersion(v.id, -1); }}><ChevronUp size={13} /></button>

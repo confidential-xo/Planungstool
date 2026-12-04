@@ -11,13 +11,13 @@ import type { ProjectMeta } from '../types';
 
 function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-6 backdrop-blur-sm" onMouseDown={onClose}>
-      <div className={`flex max-h-[85vh] w-full ${wide ? 'max-w-3xl' : 'max-w-lg'} flex-col overflow-hidden rounded-2xl border border-ink-600 bg-ink-850 shadow-2xl`} onMouseDown={(e) => e.stopPropagation()} role="dialog">
+    <div className="fixed inset-0 z-[100] flex items-end justify-center bg-black/60 p-0 backdrop-blur-sm sm:items-center sm:p-6" onMouseDown={onClose}>
+      <div className={`flex max-h-[92dvh] w-full rounded-b-none sm:max-h-[85vh] sm:rounded-b-2xl ${wide ? 'max-w-3xl' : 'max-w-lg'} flex-col overflow-hidden rounded-2xl border border-ink-600 bg-ink-850 shadow-2xl`} onMouseDown={(e) => e.stopPropagation()} role="dialog">
         <div className="flex items-center justify-between border-b border-ink-700 px-5 py-3">
           <div className="text-base font-bold">{title}</div>
           <button className="icon-btn" onClick={onClose}><X size={16} /></button>
         </div>
-        <div className="sf-scroll overflow-y-auto p-5">{children}</div>
+        <div className="sf-scroll overflow-y-auto p-4 sm:p-5" style={{ paddingBottom: 'max(16px, env(safe-area-inset-bottom))' }}>{children}</div>
       </div>
     </div>
   );
@@ -59,7 +59,7 @@ export function ResultDialog() {
                 className="h-full border-r border-black/40 text-[10px] font-semibold text-black/80" style={{ width: `${(l.duration / finalDuration(clips)) * 100}%`, background: v?.color }}>{l.duration > finalDuration(clips) / 14 ? v?.name : ''}</button>;
             })}
           </div>
-          <table className="mt-2 w-full text-xs">
+          <div className="overflow-x-auto"><table className="mt-2 w-full min-w-[420px] text-xs">
             <tbody>
               {lay.map((l, i) => (
                 <tr key={l.clip.id} className="border-t border-ink-800">
@@ -71,7 +71,7 @@ export function ResultDialog() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         </div>
         {ties.length > 0 && (
           <div>
@@ -210,7 +210,7 @@ export function Toast() {
   }, [t]);
   if (!t) return null;
   const cls = t.kind === 'error' ? 'border-red-500/50 bg-red-950' : t.kind === 'warn' ? 'border-orange-500/50 bg-orange-950' : 'border-ink-600 bg-ink-800';
-  return <div className={`fixed bottom-6 left-1/2 z-[200] -translate-x-1/2 rounded-xl border px-4 py-2.5 text-sm shadow-2xl ${cls}`} data-testid="toast">{t.text}</div>;
+  return <div className={`fixed bottom-6 left-1/2 z-[200] -translate-x-1/2 rounded-xl max-md:bottom-auto max-md:top-14 max-md:w-[92vw] max-md:text-center border px-4 py-2.5 text-sm shadow-2xl ${cls}`} data-testid="toast">{t.text}</div>;
 }
 
 export function ConfirmDialog() {
@@ -243,7 +243,7 @@ export function Busy() {
   const busy = useStore((s) => s.busy);
   if (!busy) return null;
   return (
-    <div className="fixed right-4 top-16 z-[150] flex items-center gap-2 rounded-xl border border-ink-600 bg-ink-850/95 px-4 py-2.5 text-sm shadow-2xl" data-testid="busy">
+    <div className="fixed right-4 top-16 z-[150] flex max-md:left-1/2 max-md:right-auto max-md:top-28 max-md:-translate-x-1/2 max-md:whitespace-nowrap items-center gap-2 rounded-xl border border-ink-600 bg-ink-850/95 px-4 py-2.5 text-sm shadow-2xl" data-testid="busy">
       <Loader2 size={16} className="animate-spin text-accent-400" /> {busy}
     </div>
   );

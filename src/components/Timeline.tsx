@@ -5,6 +5,8 @@ import { useStore } from '../state/store';
 import { useView, useGeometry, geometryOf } from '../state/view';
 import { engine } from '../audio/engine';
 import { Waveform } from './Waveform';
+import { useIsMobile, onTap } from './hooks';
+import { Upload } from 'lucide-react';
 import { GRADE_INFO, SECTION_INFO, gradeColor } from '../lib/grades';
 import { fmtTime, clamp } from '../lib/util';
 import { localToRef, refToLocal } from '../lib/timemap';
@@ -16,17 +18,25 @@ export const SECTION_H = 34;
 export const TRACK_H = 92;
 
 /** Startet eine Zeiger-Drag-Operation; onMove erhält die Pixel-Differenz */
-export function startDrag(e: RPE, onMove: (dx: number, ev: PointerEvent) => void, onUp?: (dx: number, ev: PointerEvent) => void) {
-  const x0 = e.clientX;
-  const move = (ev: PointerEvent) => onMove(ev.clientX - x0, ev);
-  const up = (ev: PointerEvent) => {
+export function startDrag(e: RPE, onMove: (dx: number, ev: PointerEvent) => void, onUp?: (dx: number, ev: PointerEvent, cancelled: boolean) => void) {
+  const x0 = e.clientX, id = e.pointerId;
+  const move = (ev: PointerEvent) => { if (ev.pointerId === id) onMove(ev.clientX - x0, ev); };
+  const finish = (ev: PointerEvent, cancelled: boolean) => {
+    if (ev.pointerId !== id) return;
     window.removeEventListener('pointermove', move);
     window.removeEventListener('pointerup', up);
-    onUp?.(ev.clientX - x0, ev);
+    window.removeEventListener('pointercancel', cancel);
+    onUp?.(cancelled ? 0 : ev.clientX - x0, ev, cancelled);
   };
+  const up = (ev: PointerEvent) => finish(ev, false);
+  const cancel = (ev: PointerEvent) => finish(ev, true);
   window.addEventListener('pointermove', move);
   window.addEventListener('pointerup', up);
+  window.addEventListener('pointercancel', cancel);
 }
+
+/** Touch-Aktion: ausgewählte/aktive Elemente sind ziehbar, sonst scrollt die Zeitleiste */
+const ta = (draggable: boolean) => ({ touchAction: draggable ? 'none' : 'pan-x pan-y' } as const);
 
 export function Timeline() {
   const project = useStore((s) => s.project)!;
@@ -62,11 +72,39 @@ export function Timeline() {
       requestAnimationFrame(() => { el.scrollLeft = tAtMouse * next - mx; });
     };
     el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
+    // Pinch-Zoom mit zwei Fingern
+    let pinch: { d0: number; pps0: number; mx: number; tMid: number } | null = null;
+    const dist = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    const onTs = (e: TouchEvent) => {
+      if (e.touches.length !== 2) return;
+      const pps0 = useStore.getState().project!.settings.pxPerSec;
+      const mx = (e.touches[0].clientX + e.touches[1].clientX) / 2 - el.getBoundingClientRect().left;
+      pinch = { d0: Math.max(10, dist(e.touches)), pps0, mx, tMid: (el.scrollLeft + mx) / pps0 };
+    };
+    const onTm = (e: TouchEvent) => {
+      if (!pinch || e.touches.length !== 2) return;
+      e.preventDefault();
+      const next = clamp(pinch.pps0 * dist(e.touches) / pinch.d0, 2, 600);
+      const pin = pinch;
+      S.updateSettings({ pxPerSec: next });
+      requestAnimationFrame(() => { el.scrollLeft = pin.tMid * next - pin.mx; });
+    };
+    const onTe = (e: TouchEvent) => { if (e.touches.length < 2) pinch = null; };
+    el.addEventListener('touchstart', onTs, { passive: true });
+    el.addEventListener('touchmove', onTm, { passive: false });
+    el.addEventListener('touchend', onTe);
+    el.addEventListener('touchcancel', onTe);
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      el.removeEventListener('touchstart', onTs);
+      el.removeEventListener('touchmove', onTm);
+      el.removeEventListener('touchend', onTe);
+      el.removeEventListener('touchcancel', onTe);
+    };
   }, []);
 
   return (
-    <div ref={scrollRef} className="sf-scroll relative h-full overflow-auto bg-ink-900" data-testid="timeline">
+    <div ref={scrollRef} className="sf-scroll relative h-full overflow-auto overscroll-contain bg-ink-900" style={{ touchAction: 'pan-x pan-y' }} data-testid="timeline">
       <div className="relative" style={{ width: geo.width, minHeight: '100%' }}>
         <div className="sticky top-0 z-20 bg-ink-900/95 backdrop-blur">
           <Ruler />
@@ -84,10 +122,18 @@ export function Timeline() {
 }
 
 function EmptyHint() {
+  const mobile = useIsMobile();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const vp = useView((s) => s.viewport);
   return (
-    <div className="sticky left-0 flex h-[300px] w-[min(100%,900px)] flex-col items-center justify-center gap-3 text-center text-ink-300">
+    <div className="sticky left-0 flex h-[280px] flex-col items-center justify-center gap-3 px-4 text-center text-ink-300" style={{ width: Math.min(vp, 900) }}>
       <div className="text-lg font-semibold text-ink-100">Lade mehrere Versionen desselben Songs hoch</div>
-      <div className="max-w-md text-sm">MP3-Dateien hierher ziehen oder oben „MP3 hochladen“ klicken. Danach abspielen und mit den Tasten <b>1–6</b> bewerten.</div>
+      <div className="max-w-md text-sm">{mobile
+        ? <>MP3-Dateien auswählen. Danach abspielen und mit den Notenknöpfen <b>1–6</b> bewerten.</>
+        : <>MP3-Dateien hierher ziehen oder oben „MP3 hochladen“ klicken. Danach abspielen und mit den Tasten <b>1–6</b> bewerten.</>}</div>
+      <button className="btn mt-1 px-5 py-2.5" onClick={() => fileRef.current?.click()}><Upload size={16} /> MP3-Dateien auswählen</button>
+      <input ref={fileRef} type="file" accept="audio/*,.mp3" multiple hidden
+        onChange={(e) => { const f = Array.from(e.target.files ?? []); e.target.value = ''; void S.addFiles(f); }} />
     </div>
   );
 }
@@ -114,7 +160,8 @@ function Ruler() {
   const onDown = (e: RPE<HTMLDivElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const t = t0 + (e.clientX - rect.left) / pps;
-    S.seekDisplay(t);
+    if (e.pointerType === 'touch') onTap(e, () => S.seekDisplay(t));
+    else S.seekDisplay(t);
   };
   return (
     <div className="relative cursor-pointer border-b border-ink-700 bg-ink-850" style={{ height: RULER_H, width }} onPointerDown={onDown} title="Klicken zum Springen">
@@ -128,12 +175,19 @@ function SectionLane() {
   const selection = useStore((s) => s.selection);
   const { t0, pps, width } = useGeometry();
   const [drag, setDrag] = useState<{ id: string; start: number; end: number } | null>(null);
+  const mobile = useIsMobile();
   const refOffset = 0; // Struktur liegt auf der Referenzachse = Anzeigeachse
   const sections = project.sections;
 
   const beginDrag = (e: RPE, s: Section, mode: 'start' | 'end' | 'move') => {
     e.stopPropagation();
     if (e.button !== 0) return;
+    const isSel = selection?.kind === 'section' && selection.id === s.id;
+    // Touch: erst antippen (auswählen), dann ziehen – so bleibt Wischen zum Scrollen frei
+    if (e.pointerType === 'touch' && !isSel) {
+      onTap(e, () => useStore.setState({ selection: { kind: 'section', id: s.id }, rightTab: 'inspector' }));
+      return;
+    }
     useStore.setState({ selection: { kind: 'section', id: s.id }, rightTab: 'inspector' });
     const idx = sections.findIndex((x) => x.id === s.id);
     const prev = sections[idx - 1], next = sections[idx + 1];
@@ -149,9 +203,9 @@ function SectionLane() {
         cur = { ...cur, start: st, end: st + len };
       }
       setDrag(cur);
-    }, (dx) => {
+    }, (dx, _ev, cancelled) => {
       setDrag(null);
-      if (Math.abs(dx) < 2) return;
+      if (cancelled || Math.abs(dx) < 2) return;
       S.mutate((d) => {
         const i = d.sections.findIndex((x) => x.id === s.id);
         const sec = d.sections[i];
@@ -180,7 +234,7 @@ function SectionLane() {
         return (
           <div key={s.id} data-testid="section" data-label={s.label}
             className={`group absolute top-1 bottom-1 flex cursor-grab items-center overflow-hidden rounded-md px-2 text-[11px] font-semibold text-white shadow-sm ${sel ? 'ring-2 ring-white' : ''}`}
-            style={{ left, width: Math.max(2, w - 1), background: s.suggested && s.confidence < 0.6 ? `repeating-linear-gradient(135deg, ${info.color}cc 0 8px, ${info.color}99 8px 16px)` : info.color }}
+            style={{ ...ta(sel), left, width: Math.max(2, w - 1), background: s.suggested && s.confidence < 0.6 ? `repeating-linear-gradient(135deg, ${info.color}cc 0 8px, ${info.color}99 8px 16px)` : info.color }}
             title={`${s.label} · ${fmtTime(s.start)}–${fmtTime(s.end)}${s.suggested ? ` · Vorschlag (Sicherheit ${Math.round(s.confidence * 100)} %)` : ''}`}
             onPointerDown={(e) => beginDrag(e, s, 'move')}
             onDoubleClick={(e) => { e.stopPropagation(); S.seekDisplay(s.start); }}>
@@ -188,13 +242,13 @@ function SectionLane() {
             {s.suggested && (s.confidence < 0.6
               ? <span className="ml-1 rounded bg-black/40 px-1 text-[9px] font-normal" title="Unsicherer Vorschlag – bitte prüfen">? unsicher</span>
               : <span className="ml-1 rounded bg-black/25 px-1 text-[9px] font-normal" title="Automatisch erkannt – noch nicht bestätigt">auto</span>)}
-            <div className="absolute left-0 top-0 h-full w-1.5 cursor-ew-resize opacity-0 group-hover:opacity-100 bg-white/40" onPointerDown={(e) => beginDrag(e, s, 'start')} />
-            <div className="absolute right-0 top-0 h-full w-1.5 cursor-ew-resize opacity-0 group-hover:opacity-100 bg-white/40" onPointerDown={(e) => beginDrag(e, s, 'end')} />
+            <div className={`absolute left-0 top-0 h-full ${mobile ? 'w-4' : 'w-1.5'} cursor-ew-resize bg-white/40 ${sel && mobile ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`} style={ta(sel)} onPointerDown={(e) => beginDrag(e, s, 'start')} />
+            <div className={`absolute right-0 top-0 h-full ${mobile ? 'w-4' : 'w-1.5'} cursor-ew-resize bg-white/40 ${sel && mobile ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`} style={ta(sel)} onPointerDown={(e) => beginDrag(e, s, 'end')} />
           </div>
         );
       })}
       {!sections.length && project.versions.length > 0 && (
-        <div className="sticky left-2 top-0 flex h-full items-center text-xs text-ink-400">Songstruktur wird analysiert … (Doppelklick fügt Abschnitt hinzu)</div>
+        <div className="sticky left-2 top-0 flex h-full items-center text-xs text-ink-400">Songstruktur wird analysiert …{mobile ? '' : ' (Doppelklick fügt Abschnitt hinzu)'}</div>
       )}
     </div>
   );
@@ -210,6 +264,9 @@ function TrackLane({ v }: { v: Version }) {
   const [shiftDrag, setShiftDrag] = useState<number | null>(null);
   const laneRef = useRef<HTMLDivElement>(null);
   const [rDrag, setRDrag] = useState<{ id: string; start: number; end: number } | null>(null);
+  const mobile = useIsMobile();
+  const mode = useView((s) => s.mode);
+  const H = mobile ? 72 : TRACK_H;
   const isRef = project.referenceId === v.id;
   // Anzeige auf der Referenzachse: automatische Zuordnung (DTW) oder fester Versatz
   // Alt-Ziehen verschiebt die Zuordnung als Ganzes (DTW-Tempozuordnung bleibt erhalten)
@@ -225,28 +282,44 @@ function TrackLane({ v }: { v: Version }) {
     if (e.button !== 0) return;
     const rect = laneRef.current!.getBoundingClientRect();
     const local = refToLocal(v, t0 + (e.clientX - rect.left) / pps);
-    if (e.altKey && !isRef) {
+    const m = useView.getState().mode;
+    if ((e.altKey || m === 'align') && !isRef) {
       // manuelle Ausrichtung
-      startDrag(e, (dx) => setShiftDrag(dx / pps), (dx) => { setShiftDrag(null); if (Math.abs(dx) > 1) S.shiftAlignment(v.id, dx / pps); });
+      startDrag(e, (dx) => setShiftDrag(dx / pps), (dx, _ev, cancelled) => { setShiftDrag(null); if (!cancelled && Math.abs(dx) > 1) S.shiftAlignment(v.id, dx / pps); });
       return;
     }
-    if (e.shiftKey) {
-      useStore.setState({ rangeSel: { versionId: v.id, start: local, end: local } });
+    if (e.shiftKey || m === 'range') {
+      useStore.setState({ rangeSel: { versionId: v.id, start: local, end: local }, selection: null });
       startDrag(e, (dx) => {
         const l2 = refToLocal(v, t0 + (e.clientX - rect.left + dx) / pps);
         useStore.setState({ rangeSel: { versionId: v.id, start: Math.min(local, l2), end: Math.max(local, l2) } });
-      }, (dx) => { if (Math.abs(dx) < 3) useStore.setState({ rangeSel: null }); else S.toast('Bereich gewählt – Taste 1–6 vergibt Note, Entf löscht Bewertungen darin'); });
+      }, (dx, _ev, cancelled) => {
+        if (cancelled || Math.abs(dx) < 3) useStore.setState({ rangeSel: null });
+        else S.toast(e.pointerType === 'touch' ? 'Bereich gewählt – Note 1–6 antippen' : 'Bereich gewählt – Taste 1–6 vergibt Note, Entf löscht Bewertungen darin');
+      });
       return;
     }
-    useStore.setState({ selection: null, rangeSel: null });
-    S.seekLocal(v.id, local);
+    const go = () => { useStore.setState({ selection: null, rangeSel: null }); S.seekLocal(v.id, local); };
+    if (e.pointerType === 'touch') onTap(e, go);
+    else go();
   };
 
   const beginRatingDrag = (e: RPE, r: Rating, mode: 'start' | 'end' | 'move') => {
     e.stopPropagation();
     if (e.button !== 0) return;
     // Alt (Ausrichten) und Shift (Bereich) wirken auf die Spur, nicht auf die Bewertung
-    if (e.altKey || e.shiftKey) { onBgDown(e); return; }
+    if (e.altKey || e.shiftKey || useView.getState().mode !== 'normal') { onBgDown(e); return; }
+    const isSel = selection?.kind === 'rating' && selection.id === r.id;
+    if (e.pointerType === 'touch' && !isSel) {
+      // Touch: erst antippen (auswählen), dann ziehen
+      const rect0 = (e.currentTarget as HTMLElement).getBoundingClientRect();
+      const tapLocal = refToLocal(v, localToRef(v, r.start) + (e.clientX - rect0.left) / pps);
+      onTap(e, () => {
+        useStore.setState({ selection: { kind: 'rating', versionId: v.id, id: r.id }, rightTab: 'inspector', rangeSel: null });
+        if (!engine.playing) S.seekLocal(v.id, tapLocal);
+      });
+      return;
+    }
     useStore.setState({ selection: { kind: 'rating', versionId: v.id, id: r.id }, rightTab: 'inspector', rangeSel: null });
     let cur = { id: r.id, start: r.start, end: r.end };
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
@@ -256,8 +329,9 @@ function TrackLane({ v }: { v: Version }) {
       else if (mode === 'end') cur = { ...cur, end: clamp(movedLocal(r.end, dx), r.start + 0.1, v.duration) };
       else { const len = r.end - r.start; const st = clamp(movedLocal(r.start, dx), 0, v.duration - len); cur = { ...cur, start: st, end: st + len }; }
       setRDrag(cur);
-    }, (dx) => {
+    }, (dx, _ev, cancelled) => {
       setRDrag(null);
+      if (cancelled) return;
       if (Math.abs(dx) >= 2) S.editRating(v.id, r.id, { start: cur.start, end: cur.end });
       else if (mode === 'move' && !engine.playing) S.seekLocal(v.id, clickLocal);
     });
@@ -267,9 +341,9 @@ function TrackLane({ v }: { v: Version }) {
   const syncWarn = !isRef && v.alignment.mode === 'auto' && v.alignment.confidence < 0.45;
 
   return (
-    <div className={`relative border-b border-ink-700 ${active ? 'bg-ink-800' : 'bg-ink-900'}`} ref={laneRef} style={{ height: TRACK_H, width }} data-testid={`track-${v.name}`} data-version={v.id}>
-      <div className="absolute inset-0 cursor-text" onPointerDown={onBgDown} />
-      <Waveform versionId={v.id} origin={0} toLocal={toLocal} mapKey={`${shiftDrag}:${v.alignment.mode}:${v.alignment.offset}:${v.alignment.map?.length}:${v.alignment.map?.[0]?.[1]}`} t0={t0} pps={pps} height={TRACK_H} color="#8b93a8" />
+    <div className={`relative border-b border-ink-700 ${active ? 'bg-ink-800' : 'bg-ink-900'}`} ref={laneRef} style={{ height: H, width }} data-testid={`track-${v.name}`} data-version={v.id}>
+      <div className="absolute inset-0 cursor-text" style={ta(mode !== 'normal')} onPointerDown={onBgDown} />
+      <Waveform versionId={v.id} origin={0} toLocal={toLocal} mapKey={`${shiftDrag}:${v.alignment.mode}:${v.alignment.offset}:${v.alignment.map?.length}:${v.alignment.map?.[0]?.[1]}`} t0={t0} pps={pps} height={H} color="#8b93a8" />
       {/* Bewertungen */}
       {v.ratings.map((r) => {
         const d = rDrag?.id === r.id ? rDrag : r;
@@ -277,12 +351,12 @@ function TrackLane({ v }: { v: Version }) {
         return (
           <div key={r.id} data-testid="rating" data-grade={r.grade} data-start={r.start.toFixed(3)} data-end={r.end.toFixed(3)}
             className={`group absolute top-0 h-full cursor-pointer ${sel ? 'outline outline-2 outline-white z-[2]' : ''}`}
-            style={{ left: x(d.start), width: Math.max(1, x(d.end) - x(d.start)), background: `${GRADE_INFO[r.grade].color}66`, borderLeft: `2px solid ${GRADE_INFO[r.grade].color}` }}
+            style={{ ...ta(sel || mode !== 'normal'), left: x(d.start), width: Math.max(1, x(d.end) - x(d.start)), background: `${GRADE_INFO[r.grade].color}66`, borderLeft: `2px solid ${GRADE_INFO[r.grade].color}` }}
             title={`Note ${r.grade} – ${GRADE_INFO[r.grade].label} · ${fmtTime(r.start, true)}–${fmtTime(r.end, true)}`}
             onPointerDown={(e) => beginRatingDrag(e, r, 'move')}>
             <div className="absolute left-1 top-1 rounded px-1 text-[10px] font-bold" style={{ background: GRADE_INFO[r.grade].color, color: GRADE_INFO[r.grade].text }}>{r.grade}</div>
-            <div className="absolute left-0 top-0 h-full w-1.5 cursor-ew-resize opacity-0 group-hover:opacity-100 bg-white/50" onPointerDown={(e) => beginRatingDrag(e, r, 'start')} />
-            <div className="absolute right-0 top-0 h-full w-1.5 cursor-ew-resize opacity-0 group-hover:opacity-100 bg-white/50" onPointerDown={(e) => beginRatingDrag(e, r, 'end')} />
+            <div className={`absolute left-0 top-0 h-full ${mobile ? 'w-4' : 'w-1.5'} cursor-ew-resize bg-white/50 ${sel && mobile ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`} onPointerDown={(e) => beginRatingDrag(e, r, 'start')} />
+            <div className={`absolute right-0 top-0 h-full ${mobile ? 'w-4' : 'w-1.5'} cursor-ew-resize bg-white/50 ${sel && mobile ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'}`} onPointerDown={(e) => beginRatingDrag(e, r, 'end')} />
           </div>
         );
       })}
@@ -292,14 +366,14 @@ function TrackLane({ v }: { v: Version }) {
       )}
       {/* Kommentare */}
       {comments.map((c) => (
-        <button key={c.id} className="absolute bottom-1 z-[3] -translate-x-1/2 rounded-full bg-white p-1 text-ink-900 shadow hover:scale-110" style={{ left: x(c.time) }} title={c.text}
+        <button key={c.id} className="absolute bottom-1 z-[3] -translate-x-1/2 rounded-full bg-white p-1 text-ink-900 max-md:p-1.5 shadow hover:scale-110" style={{ left: x(c.time) }} title={c.text}
           onPointerDown={(e) => e.stopPropagation()}
           onClick={() => { useStore.setState({ selection: { kind: 'comment', id: c.id }, rightTab: 'comments' }); S.seekLocal(v.id, c.time); }}>
           <MessageSquare size={10} />
         </button>
       ))}
       {/* Beschriftung */}
-      <div className="pointer-events-none sticky left-0 top-0 z-[4] inline-flex max-w-[260px] flex-col gap-0.5 rounded-br-md bg-ink-950/80 px-2 py-1 text-[11px] backdrop-blur" style={{ borderLeft: `3px solid ${v.color}` }}>
+      <div className="pointer-events-none sticky left-0 top-0 z-[4] inline-flex max-w-[200px] flex-col md:max-w-[260px] gap-0.5 rounded-br-md bg-ink-950/80 px-2 py-1 text-[11px] backdrop-blur" style={{ borderLeft: `3px solid ${v.color}` }}>
         <div className="flex items-center gap-1.5 font-semibold text-ink-100">
           <span className="h-2 w-2 rounded-full" style={{ background: v.color }} />
           <span className="truncate">{v.name}</span>
