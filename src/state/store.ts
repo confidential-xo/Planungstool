@@ -427,6 +427,8 @@ export async function setReference(id: string) {
     const shift = newRef.alignment.offset;
     for (const v of d.versions) {
       if (v.id === id) v.alignment = { mode: 'reference', offset: 0, map: null, confidence: 1, rate: 1 };
+      // bisherige Referenz wird neu automatisch synchronisiert (sonst ginge eine Tempozuordnung verloren)
+      else if (v.alignment.mode === 'reference') v.alignment = { mode: 'auto', offset: -shift, map: null, confidence: 0, rate: 1, note: 'Wird synchronisiert …' };
       else if (v.alignment.mode !== 'auto') v.alignment = { ...v.alignment, mode: 'manual', offset: v.alignment.offset - shift };
       else v.alignment = { ...v.alignment, offset: v.alignment.offset - shift, map: v.alignment.map ? v.alignment.map.map(([r, l]) => [conv(r), l] as [number, number]) : null };
     }
@@ -770,7 +772,10 @@ export async function generateBest() {
   set({ busy: 'Werte Bewertungen aus …' });
   try {
     await new Promise((r) => setTimeout(r, 30));
+    // bereits getroffene Gleichstand-Entscheidungen bei erneutem Erstellen beibehalten
+    const preferred = [...new Set((p.final?.clips ?? []).filter((c) => c.flags.tie && c.flags.tieResolved).map((c) => c.versionId))];
     const res = composeBest(p, {
+      preferred,
       switchPenalty: p.settings.switchPenalty,
       minClipSec: p.settings.minClipSec,
       crossfadeSec: p.settings.defaultCrossfadeMs / 1000,
@@ -990,5 +995,6 @@ export async function exportFinal(format: 'mp3' | 'wav', quality: number) {
 /** Für Tests/E2E: Zugriff auf interne Daten */
 if (typeof window !== 'undefined') {
   (window as unknown as { __sf: unknown; __sfStore: unknown }).__sf = { get, engine, buffers, ensureFinalBuffer };
-  (window as unknown as { __sfStore: unknown }).__sfStore = useStore;
+  (window as unknown as { __sfStore: unknown; __sfSetRef: unknown }).__sfStore = useStore;
+  (window as unknown as { __sfSetRef: unknown }).__sfSetRef = (id: string) => setReference(id);
 }

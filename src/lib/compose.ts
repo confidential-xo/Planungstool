@@ -224,6 +224,42 @@ export function composeBest(project: Project, opts: ComposeOptions): ComposeResu
     }
   }
 
+  // Letzte Absicherung: Note-5/6-Stellen, für die eine besser bewertete Version verfügbar ist, immer ersetzen
+  // (auch sehr kurze Reste, die durch Mindestlängen/Zusammenlegen entstehen können)
+  for (let pass = 0; pass < 2; pass++) {
+    const next: Run[] = [];
+    for (const r of runs) {
+      const v = versions[r.v];
+      const cuts: { a: number; b: number; alt: number }[] = [];
+      for (const rt of v.ratings) {
+        if (rt.grade < 5) continue;
+        const ra = Math.max(r.a, localToRef(v, rt.start)), rb = Math.min(r.b, localToRef(v, rt.end));
+        if (rb - ra < 0.005) continue;
+        let alt = -1, altMean = 4.5;
+        versions.forEach((o, oi) => {
+          if (oi === r.v || !isAvailable(o, ra, rb)) return;
+          const os = versionScore(o, ra, rb);
+          if (os.mean != null && os.coverage > 0.3 && os.mean < altMean) { altMean = os.mean; alt = oi; }
+        });
+        if (alt >= 0) cuts.push({ a: ra, b: rb, alt });
+      }
+      if (!cuts.length) { next.push(r); continue; }
+      cuts.sort((x, y) => x.a - y.a);
+      let t = r.a;
+      for (const c of cuts) {
+        if (c.a > t + 1e-6) next.push({ v: r.v, a: t, b: c.a });
+        next.push({ v: c.alt, a: Math.max(t, c.a), b: c.b });
+        t = c.b;
+      }
+      if (r.b > t + 1e-6) next.push({ v: r.v, a: t, b: r.b });
+    }
+    runs = next.reduce<Run[]>((acc, x) => {
+      const p = acc[acc.length - 1];
+      if (p && p.v === x.v && Math.abs(p.b - x.a) < 1e-6) p.b = x.b; else if (x.b - x.a > 1e-6) acc.push({ ...x });
+      return acc;
+    }, []);
+  }
+
   // Lautheitsausgleich
   const refLoud = ref.analysis?.loudnessDb;
   let ties = 0, noAlternative = 0, unrated = 0, badKept = 0;

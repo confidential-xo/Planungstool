@@ -275,6 +275,15 @@ try {
   await page.waitForTimeout(500);
   const kept = await page.evaluate(() => window.__sf.get().project.versions[2].ratings.filter((r) => r.grade === 4 && r.start > 59 && r.start < 62).map((r) => [r.start, r.end]));
   check(kept.length === 1 && kept[0][1] - kept[0][0] > 1, `laufende Bewertung bleibt beim Neuladen erhalten (${JSON.stringify(kept)})`);
+  // Referenzwechsel: alte Referenz behält eine (neu berechnete) Tempozuordnung
+  await page.evaluate(async () => { const st = window.__sf.get(); await window.__sfSetRef(st.project.versions[2].id); });
+  await page.waitForFunction(() => { const v = window.__sf.get().project.versions[0]; return v.alignment.mode === 'auto' && v.alignment.map; }, null, { timeout: 60000 });
+  const v1map = await page.evaluate(() => {
+    const v = window.__sf.get().project.versions[0]; const m = v.alignment.map;
+    let i = 0; while (i < m.length - 2 && m[i + 1][1] < 88) i++; const [r0, l0] = m[i], [r1, l1] = m[i + 1];
+    return r0 + (88 - l0) * (r1 - r0) / (l1 - l0);
+  });
+  check(Math.abs(v1map - 88 * 120 / 124) < 0.5, `Referenzwechsel: alte Referenz neu synchronisiert (lokal 88 s -> Ref ${v1map.toFixed(2)} s, erwartet ${(88 * 120 / 124).toFixed(2)})`);
   await page.click('[data-testid="tab-summary"]');
   const heads = await page.$$eval('[data-testid="comparison"] thead th', (els) => els.map((e) => e.textContent.trim()));
   const vh = heads.slice(1, -1);

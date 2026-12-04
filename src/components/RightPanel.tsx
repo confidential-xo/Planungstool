@@ -175,7 +175,8 @@ function ClipInspector({ id }: { id: string }) {
       <div className="space-y-1" data-testid="clip-alternatives">
         {p.versions.map((o) => {
           const la = refToLocal(o, c.refStart), lb = refToLocal(o, c.refEnd);
-          const avail = la >= -0.05 && lb <= o.duration + 0.05;
+          // verwendbar, wenn die Version den Großteil der Passage abdeckt (Rand wird beim Wechsel gekürzt)
+          const avail = Math.min(lb, o.duration) - Math.max(la, 0) >= 0.5 * (lb - la);
           const sc = scoreRange(o.ratings, la, lb);
           const isCur = o.id === c.versionId;
           return (

@@ -180,6 +180,14 @@ describe('Komposition', () => {
     expect(c.srcStart).toBeCloseTo(0);
   });
 
+  it('Gleichstand-Entscheidung bleibt beim erneuten Erstellen erhalten', () => {
+    const v1 = mkVersion('v1', 30, [[0, 30, 2]]);
+    const v2 = mkVersion('v2', 30, [[0, 30, 2]]);
+    const res = composeBest(mkProject([v1, v2]), { ...opts, preferred: ['v2'] });
+    expect(res.clips[0].versionId).toBe('v2');
+    expect(res.clips[0].flags.tieResolved).toBe(true);
+  });
+
   it('keine Mikro-Clips am Songende', () => {
     const A = mkVersion('A', 60, [[0, 60, 2]]);
     const B = mkVersion('B', 59.9, [[50, 59.9, 1]]);
