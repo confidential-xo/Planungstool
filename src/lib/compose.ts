@@ -50,6 +50,8 @@ export interface ComposeResult {
   ties: number;
   noAlternative: number;
   unrated: number;
+  /** Clips mit Note-5/6-Resten, obwohl eine bessere Alternative existiert (sollte praktisch nie vorkommen) */
+  badKept?: number;
 }
 
 /** Bewertet einen Referenzbereich für eine Version. */
@@ -171,7 +173,11 @@ export function composeBest(project: Project, opts: ComposeOptions): ComposeResu
       const scoreOf = (x: Run) => { const sc = versionScore(versions[x.v], r.a, r.b); return costOf(sc.mean, sc.coverage); };
       const own = scoreOf(r);
       // nur zusammenlegen, wenn die Bewertung dadurch nicht schlechter wird
-      const ok = cands.filter((x) => scoreOf(x) <= own + 1);
+      const worstOf = (x: Run) => versionScore(versions[x.v], r.a, r.b).worst ?? 0;
+      const ownWorst = worstOf(r);
+      // nur zusammenlegen, wenn dadurch keine Note-5/6-Stelle hinzukommt und die Bewertung nicht schlechter wird;
+      // Splitter unter 0,1 s (unhörbar im Crossfade) werden immer zusammengelegt
+      const ok = r.b - r.a < 0.1 ? cands : cands.filter((x) => (worstOf(x) < 5 || ownWorst >= 5) && (scoreOf(x) <= own + 1 || (r.b - r.a < 0.25 && scoreOf(x) < GRADE_COST[5])));
       if (!ok.length) continue;
       const target = ok.sort((p, q) => scoreOf(p) - scoreOf(q))[0];
       if (target === runs[i - 1]) target.b = r.b; else target.a = r.a;
@@ -207,7 +213,11 @@ export function composeBest(project: Project, opts: ComposeOptions): ComposeResu
       let best = t, bd = 0.3;
       for (const bt of beats) { const d = Math.abs(bt - t); if (d < bd) { bd = d; best = bt; } }
       const lo = runs[i - 1].a + 0.25, hi = runs[i].b - 0.25;
-      if (best > lo && best < hi && isAvailable(versions[runs[i - 1].v], runs[i - 1].a, best) && isAvailable(versions[runs[i].v], best, runs[i].b)) {
+      // Einrasten darf keine Note-5/6-Stelle in den Song ziehen
+      const ext = best > t ? { v: versions[runs[i - 1].v], a: t, b: best } : { v: versions[runs[i].v], a: best, b: t };
+      const extWorst = versionScore(ext.v, ext.a, ext.b).worst;
+      const safe = extWorst == null || extWorst < 5;
+      if (safe && best > lo && best < hi && isAvailable(versions[runs[i - 1].v], runs[i - 1].a, best) && isAvailable(versions[runs[i].v], best, runs[i].b)) {
         runs[i - 1].b = best;
         runs[i].a = best;
       }
@@ -216,7 +226,7 @@ export function composeBest(project: Project, opts: ComposeOptions): ComposeResu
 
   // Lautheitsausgleich
   const refLoud = ref.analysis?.loudnessDb;
-  let ties = 0, noAlternative = 0, unrated = 0;
+  let ties = 0, noAlternative = 0, unrated = 0, badKept = 0;
   const clips: FinalClip[] = runs.map((r, idx) => {
     const v = versions[r.v];
     const sc = versionScore(v, r.a, r.b);
@@ -234,19 +244,9 @@ export function composeBest(project: Project, opts: ComposeOptions): ComposeResu
       });
       if (tied.length) { flags.tie = [v.id, ...tied.map((t) => t.id)]; flags.tieResolved = !!opts.preferred?.includes(v.id); if (!flags.tieResolved) ties++; }
     }
-    // schlechte Passagen (Note 5/6) innerhalb des Clips ohne bessere Alternative
-    for (const sg of segs) {
-      if (sg.b <= r.a + 1e-6 || sg.a >= r.b - 1e-6) continue;
-      const own = versionScore(v, sg.a, sg.b);
-      if (own.mean == null || own.mean < 4.5) continue;
-      const better = versions.some((o) => {
-        if (o.id === v.id || !isAvailable(o, sg.a, sg.b)) return false;
-        const os = versionScore(o, sg.a, sg.b);
-        return os.mean != null ? os.mean < own.mean! - 0.25 : false;
-      });
-      if (!better) { flags.noAlternative = true; break; }
-    }
+    Object.assign(flags, badFlags(v, r.a, r.b, versions));
     if (flags.noAlternative) noAlternative++;
+    if (flags.badKept) badKept++;
     if (sc.coverage < 0.5) { flags.unrated = true; unrated++; }
     const gainDb = opts.autoGain && refLoud != null && v.analysis ? clamp(refLoud - v.analysis.loudnessDb, -9, 9) : 0;
     return {
@@ -262,11 +262,45 @@ export function composeBest(project: Project, opts: ComposeOptions): ComposeResu
       flags,
     };
   });
-  return { clips, ties, noAlternative, unrated };
+  return { clips, ties, noAlternative, unrated, badKept };
+}
+
+/** Note-5/6-Stellen eines Clipbereichs: ohne bessere Alternative -> noAlternative, sonst badKept */
+export function badFlags(v: Version, a: number, b: number, versions: Version[]): { noAlternative: boolean; badKept: boolean } {
+  let noAlternative = false, badKept = false;
+  for (const rt of v.ratings) {
+    if (rt.grade < 5) continue;
+    const la = Math.max(rt.start, refToLocal(v, a)), lb = Math.min(rt.end, refToLocal(v, b));
+    if (lb - la < 0.02) continue;
+    const ra = localToRef(v, la), rb = localToRef(v, lb);
+    const better = versions.some((o) => {
+      if (o.id === v.id || !isAvailable(o, ra, rb)) return false;
+      const os = versionScore(o, ra, rb);
+      // gleiche Regel wie bei der Auswahl: Alternative zählt, wenn sie dort besser als Note 5 bewertet ist
+      return os.mean != null && os.coverage > 0.3 && os.mean < 4.5;
+    });
+    if (better) badKept = true; else noAlternative = true;
+  }
+  return { noAlternative, badKept };
+}
+
+/** Aktualisiert Note und Markierungen aller Clips nach manueller Bearbeitung */
+export function refreshFlags(clips: FinalClip[], versions: Version[]): FinalClip[] {
+  return clips.map((c) => {
+    const v = versions.find((x) => x.id === c.versionId);
+    if (!v) return c;
+    const sc = versionScore(v, c.refStart, c.refEnd);
+    return { ...c, score: sc.mean, flags: { ...c.flags, ...badFlags(v, c.refStart, c.refEnd, versions), unrated: sc.coverage < 0.5 } };
+  });
 }
 
 /** Ersetzt die Quelle eines Clips durch eine andere Version (gleicher Referenzbereich). */
 export function retargetClip(clip: FinalClip, v: Version, refLoudDb: number | undefined, autoGain: boolean): FinalClip {
+  // Referenzbereich auf das in der neuen Version vorhandene Material begrenzen
+  const [va, vb] = availableRange(v);
+  const refStart = Math.max(clip.refStart, va), refEnd = Math.min(clip.refEnd, vb);
+  if (refEnd - refStart < 0.05) return clip;
+  clip = { ...clip, refStart, refEnd };
   const sc = versionScore(v, clip.refStart, clip.refEnd);
   return {
     ...clip,
@@ -286,8 +320,8 @@ export function moveCut(clips: FinalClip[], i: number, t: number, versions: Vers
   const va = versions.find((v) => v.id === a.versionId), vb = versions.find((v) => v.id === b.versionId);
   if (!va || !vb) return clips;
   // nur dorthin, wo beide Versionen Audio haben
-  const lo = Math.max(a.refStart + 0.1, localToRef(vb, 0));
-  const hi = Math.min(b.refEnd - 0.1, localToRef(va, va.duration));
+  const lo = Math.max(a.refStart + 0.25, localToRef(vb, 0));
+  const hi = Math.min(b.refEnd - 0.25, localToRef(va, va.duration));
   if (hi < lo) return clips;
   const tt = clamp(t, lo, hi);
   const out = clips.slice();

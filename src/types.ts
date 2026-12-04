@@ -83,6 +83,8 @@ export interface ClipFlags {
   tieResolved?: boolean;
   /** Keine bessere Alternative für schlechte Bewertung vorhanden */
   noAlternative?: boolean;
+  /** Note-5/6-Rest trotz besserer Alternative (z. B. durch manuelle Bearbeitung) */
+  badKept?: boolean;
   unrated?: boolean;
 }
 

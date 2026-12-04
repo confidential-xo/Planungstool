@@ -168,6 +168,7 @@ function ClipInspector({ id }: { id: string }) {
       </div>
       {c.flags.tie && !c.flags.tieResolved && <div className="flex gap-2 rounded-md border border-sky-500/40 bg-sky-500/10 p-2 text-xs text-sky-200"><Scale size={14} className="shrink-0" />Gleichstand: mehrere Versionen sind hier gleich bewertet. Bitte unten auswählen.</div>}
       {c.flags.noAlternative && <div className="flex gap-2 rounded-md border border-red-500/40 bg-red-500/10 p-2 text-xs text-red-200"><Ban size={14} className="shrink-0" />Enthält schlecht bewertete Stellen (5/6) ohne bessere Alternative. Die Passage wurde beibehalten.</div>}
+      {c.flags.badKept && <div className="flex gap-2 rounded-md border border-red-500/40 bg-red-500/10 p-2 text-xs text-red-200"><AlertTriangle size={14} className="shrink-0" />Enthält Stellen mit Note 5/6, obwohl eine besser bewertete Version verfügbar ist – Schnittpunkt verschieben oder Version wechseln.</div>}
       {c.flags.unrated && <div className="flex gap-2 rounded-md border border-ink-500 bg-ink-800 p-2 text-xs text-ink-200"><HelpCircle size={14} className="shrink-0" />Überwiegend unbewertet.</div>}
       {myWarn.map((w, i) => <div key={i} className={`flex gap-2 rounded-md border p-2 text-xs ${w.severity === 'warn' ? 'border-orange-500/40 bg-orange-500/10 text-orange-200' : 'border-ink-600 text-ink-300'}`}><AlertTriangle size={14} className="shrink-0" />{w.index === idx ? 'Übergang davor' : 'Übergang danach'}: {w.message}</div>)}
       <H>Version für diese Passage</H>
@@ -249,7 +250,8 @@ function VersionInspector({ v }: { v: Version }) {
           <div className="flex flex-wrap gap-1">
             {[-1, -0.1, -0.01, 0.01, 0.1, 1].map((d) => <button key={d} className="btn-xs" onClick={() => S.setManualOffset(v.id, a.offset + d)}>{d > 0 ? '+' : ''}{d}s</button>)}
           </div>
-          <div className="text-[11px] text-ink-400">Tipp: <kbd>Alt</kbd> gedrückt halten und die Spur ziehen, um sie manuell auszurichten. Manuelle Ausrichtung verwendet einen festen Versatz.</div>
+          <div className="text-[11px] text-ink-400">Tipp: <kbd>Alt</kbd> gedrückt halten und die Spur ziehen, um sie manuell auszurichten. Eine automatische Tempozuordnung bleibt dabei erhalten und wird nur verschoben.</div>
+          {a.mode === 'auto' && a.map && <button className="btn-xs" onClick={() => S.fixedOffsetOnly(v.id)}>Nur festen Versatz verwenden</button>}
           <div className="flex gap-1.5">
             <button className="btn-sm" onClick={() => void S.autoAlign(v.id)}><RefreshCw size={13} /> Automatisch synchronisieren</button>
             <button className="btn-sm" onClick={() => void S.setReference(v.id)}>Als Referenz</button>
@@ -345,7 +347,9 @@ export function shortNames(names: string[]): string[] {
   let k = 0;
   while (names.every((n) => n.length > k && n[k] === names[0][k])) k++;
   while (k > 0 && names[0][k - 1] !== ' ' && names[0][k - 1] !== '_' && names[0][k - 1] !== '-') k--;
-  return names.map((n) => (n.slice(k) || n).slice(0, 10));
+  const out = names.map((n) => (n.slice(k) || n).slice(0, 10));
+  // nicht eindeutig -> nummerieren (voller Name im Tooltip)
+  return new Set(out).size === out.length ? out : names.map((_, i) => `V${i + 1}`);
 }
 
 function Comparison({ p }: { p: Project }) {

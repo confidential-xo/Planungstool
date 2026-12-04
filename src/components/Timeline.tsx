@@ -207,23 +207,27 @@ function TrackLane({ v }: { v: Version }) {
   const rangeSel = useStore((s) => s.rangeSel);
   const task = useStore((s) => s.tasks[v.id]);
   const { t0, pps, width } = useGeometry();
-  const [offsetDrag, setOffsetDrag] = useState<number | null>(null);
+  const [shiftDrag, setShiftDrag] = useState<number | null>(null);
+  const laneRef = useRef<HTMLDivElement>(null);
   const [rDrag, setRDrag] = useState<{ id: string; start: number; end: number } | null>(null);
   const isRef = project.referenceId === v.id;
   // Anzeige auf der Referenzachse: automatische Zuordnung (DTW) oder fester Versatz
-  const disp = (local: number) => (offsetDrag != null ? local + offsetDrag : localToRef(v, local));
-  const toLocal = (t: number) => (offsetDrag != null ? t - offsetDrag : refToLocal(v, t));
+  // Alt-Ziehen verschiebt die Zuordnung als Ganzes (DTW-Tempozuordnung bleibt erhalten)
+  const sh = shiftDrag ?? 0;
+  const disp = (local: number) => localToRef(v, local) + sh;
+  const toLocal = (t: number) => refToLocal(v, t - sh);
+  /** Pixel-Delta in der Anzeige -> neue lokale Zeit (berücksichtigt Tempoverhältnis) */
+  const movedLocal = (local: number, dx: number) => refToLocal(v, localToRef(v, local) + dx / pps);
   const x = (local: number) => (disp(local) - t0) * pps;
   const comments = project.comments.filter((c) => c.versionId === v.id);
 
-  const onBgDown = (e: RPE<HTMLDivElement>) => {
+  const onBgDown = (e: RPE) => {
     if (e.button !== 0) return;
-    const rect = e.currentTarget.getBoundingClientRect();
+    const rect = laneRef.current!.getBoundingClientRect();
     const local = refToLocal(v, t0 + (e.clientX - rect.left) / pps);
     if (e.altKey && !isRef) {
       // manuelle Ausrichtung
-      const o0 = v.alignment.offset;
-      startDrag(e, (dx) => setOffsetDrag(o0 + dx / pps), (dx) => { setOffsetDrag(null); if (Math.abs(dx) > 1) S.setManualOffset(v.id, o0 + dx / pps); });
+      startDrag(e, (dx) => setShiftDrag(dx / pps), (dx) => { setShiftDrag(null); if (Math.abs(dx) > 1) S.shiftAlignment(v.id, dx / pps); });
       return;
     }
     if (e.shiftKey) {
@@ -241,15 +245,16 @@ function TrackLane({ v }: { v: Version }) {
   const beginRatingDrag = (e: RPE, r: Rating, mode: 'start' | 'end' | 'move') => {
     e.stopPropagation();
     if (e.button !== 0) return;
+    // Alt (Ausrichten) und Shift (Bereich) wirken auf die Spur, nicht auf die Bewertung
+    if (e.altKey || e.shiftKey) { onBgDown(e); return; }
     useStore.setState({ selection: { kind: 'rating', versionId: v.id, id: r.id }, rightTab: 'inspector', rangeSel: null });
     let cur = { id: r.id, start: r.start, end: r.end };
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const clickLocal = refToLocal(v, localToRef(v, r.start) + (e.clientX - rect.left) / pps);
     startDrag(e, (dx) => {
-      const dt = dx / pps;
-      if (mode === 'start') cur = { ...cur, start: clamp(r.start + dt, 0, r.end - 0.1) };
-      else if (mode === 'end') cur = { ...cur, end: clamp(r.end + dt, r.start + 0.1, v.duration) };
-      else { const len = r.end - r.start; const st = clamp(r.start + dt, 0, v.duration - len); cur = { ...cur, start: st, end: st + len }; }
+      if (mode === 'start') cur = { ...cur, start: clamp(movedLocal(r.start, dx), 0, r.end - 0.1) };
+      else if (mode === 'end') cur = { ...cur, end: clamp(movedLocal(r.end, dx), r.start + 0.1, v.duration) };
+      else { const len = r.end - r.start; const st = clamp(movedLocal(r.start, dx), 0, v.duration - len); cur = { ...cur, start: st, end: st + len }; }
       setRDrag(cur);
     }, (dx) => {
       setRDrag(null);
@@ -262,9 +267,9 @@ function TrackLane({ v }: { v: Version }) {
   const syncWarn = !isRef && v.alignment.mode === 'auto' && v.alignment.confidence < 0.45;
 
   return (
-    <div className={`relative border-b border-ink-700 ${active ? 'bg-ink-800' : 'bg-ink-900'}`} style={{ height: TRACK_H, width }} data-testid={`track-${v.name}`} data-version={v.id}>
+    <div className={`relative border-b border-ink-700 ${active ? 'bg-ink-800' : 'bg-ink-900'}`} ref={laneRef} style={{ height: TRACK_H, width }} data-testid={`track-${v.name}`} data-version={v.id}>
       <div className="absolute inset-0 cursor-text" onPointerDown={onBgDown} />
-      <Waveform versionId={v.id} origin={0} toLocal={toLocal} mapKey={`${offsetDrag}:${v.alignment.mode}:${v.alignment.offset}:${v.alignment.map?.length}:${v.alignment.map?.[0]?.[1]}`} t0={t0} pps={pps} height={TRACK_H} color="#8b93a8" />
+      <Waveform versionId={v.id} origin={0} toLocal={toLocal} mapKey={`${shiftDrag}:${v.alignment.mode}:${v.alignment.offset}:${v.alignment.map?.length}:${v.alignment.map?.[0]?.[1]}`} t0={t0} pps={pps} height={TRACK_H} color="#8b93a8" />
       {/* Bewertungen */}
       {v.ratings.map((r) => {
         const d = rDrag?.id === r.id ? rDrag : r;
@@ -303,7 +308,7 @@ function TrackLane({ v }: { v: Version }) {
         </div>
         <div className={`text-[10px] ${syncWarn ? 'text-orange-300' : 'text-ink-400'}`}>
           {task && task !== 'ready' ? taskLabel(task) : syncLabel}
-          {offsetDrag != null && ` · Versatz ${offsetDrag.toFixed(2)} s`}
+          {shiftDrag != null && ` · Verschiebung ${shiftDrag > 0 ? '+' : ''}${shiftDrag.toFixed(2)} s`}
         </div>
       </div>
     </div>

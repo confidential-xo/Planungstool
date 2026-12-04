@@ -141,6 +141,22 @@ try {
     }
   }
   await page.screenshot({ path: out + '02-rated.png' });
+  // Alt-Ziehen auf einer bewerteten Fläche einer Spur mit anderem Tempo: verschiebt die Spur, nicht die Bewertung; Tempozuordnung bleibt
+  const before3 = await page.evaluate(() => { const v = window.__sf.get().project.versions[2]; return { r: JSON.stringify(v.ratings), map: v.alignment.map.length, m0: v.alignment.map[5], mEnd: v.alignment.map[v.alignment.map.length - 5] }; });
+  const tb = await (await page.$('[data-testid="track-Song Version 3"] [data-testid="rating"] >> nth=1')).boundingBox();
+  await page.keyboard.down('Alt');
+  await page.mouse.move(tb.x + tb.width / 2, tb.y + 60);
+  await page.mouse.down();
+  await page.mouse.move(tb.x + tb.width / 2 + 20, tb.y + 60, { steps: 4 });
+  await page.mouse.up();
+  await page.keyboard.up('Alt');
+  const after3 = await page.evaluate(() => { const v = window.__sf.get().project.versions[2]; return { r: JSON.stringify(v.ratings), mode: v.alignment.mode, map: v.alignment.map?.length, m0: v.alignment.map?.[5], mEnd: v.alignment.map?.[v.alignment.map.length - 5], pps: window.__sf.get().project.settings.pxPerSec }; });
+  const dt = 20 / after3.pps;
+  check(after3.r === before3.r, 'Alt-Ziehen auf Bewertungsfläche verändert die Bewertung nicht');
+  check(after3.mode === 'auto' && after3.map === before3.map && Math.abs(after3.m0[0] - before3.m0[0] - dt) < 0.02 && Math.abs(after3.mEnd[0] - before3.mEnd[0] - dt) < 0.02 && after3.m0[1] === before3.m0[1],
+    `Alt-Ziehen verschiebt die Tempozuordnung gleichmäßig um ${dt.toFixed(2)} s (Anfang und Ende), ohne sie zu verwerfen`);
+  await page.keyboard.press('Control+z');
+  check(await page.evaluate((m) => window.__sf.get().project.versions[2].alignment.map[5][0] === m, before3.m0[0]), 'Undo stellt die Ausrichtung wieder her');
 
   console.log('4) Besten Song erstellen');
   await page.click('[data-testid="generate"]');

@@ -9,7 +9,7 @@ import * as db from './db';
 import { buffers, peaks, computePeaks } from '../audio/registry';
 import { engine } from '../audio/engine';
 import { analyzeBuffer, alignVersions, detectStructure as detectStructureW, isInWorker, forget } from '../analysis/client';
-import { composeBest, retargetClip, moveCut as moveCutFn, splitClip as splitClipFn, mergeWithNext, analyzeTransitions, type TransitionWarning } from '../lib/compose';
+import { composeBest, refreshFlags, retargetClip, moveCut as moveCutFn, splitClip as splitClipFn, mergeWithNext, analyzeTransitions, type TransitionWarning } from '../lib/compose';
 import { renderFinal, rmsDb, clipLayout, type SourceAudio } from '../audio/render';
 import { encodeWav } from '../audio/wav';
 
@@ -387,11 +387,32 @@ export async function autoAlign(id: string, history = true) {
   }
 }
 
-export function setManualOffset(id: string, offset: number) {
+/** Verschiebt eine Spur manuell um dt Sekunden. Eine automatische (Tempo-)Zuordnung bleibt erhalten und wird mitverschoben. */
+export function shiftAlignment(id: string, dt: number) {
   mutate((d) => {
     const v = d.versions.find((x) => x.id === id);
-    if (!v || d.referenceId === id) return;
-    v.alignment = { mode: 'manual', offset, map: null, confidence: 1, rate: 1, note: 'Manuell ausgerichtet' };
+    if (!v || d.referenceId === id || !dt) return;
+    if (v.alignment.mode === 'auto' && v.alignment.map && v.alignment.map.length > 1) {
+      v.alignment.map = v.alignment.map.map(([r, l]) => [r + dt, l] as [number, number]);
+      v.alignment.offset += dt;
+      v.alignment.note = 'Automatisch synchronisiert, manuell nachjustiert';
+    } else {
+      v.alignment = { mode: 'manual', offset: v.alignment.offset + dt, map: null, confidence: 1, rate: 1, note: 'Manuell ausgerichtet' };
+    }
+  });
+}
+
+/** Setzt den Anzeige-Versatz (bei automatischer Zuordnung: verschiebt die Zuordnung entsprechend). */
+export function setManualOffset(id: string, offset: number) {
+  const v = versionById(id);
+  if (v) shiftAlignment(id, offset - v.alignment.offset);
+}
+
+/** Verwirft die automatische Zuordnung und nutzt nur einen festen Versatz */
+export function fixedOffsetOnly(id: string) {
+  mutate((d) => {
+    const v = d.versions.find((x) => x.id === id);
+    if (v && d.referenceId !== id) v.alignment = { mode: 'manual', offset: v.alignment.offset, map: null, confidence: 1, rate: 1, note: 'Manuell ausgerichtet (fester Versatz)' };
   });
 }
 
@@ -857,7 +878,7 @@ export function previewAlternative(clipId: string, versionId: string) {
 function mutateClips(fn: (clips: FinalClip[], p: Project) => FinalClip[]) {
   mutate((d) => {
     if (!d.final) return;
-    d.final.clips = fn(d.final.clips as FinalClip[], d as Project);
+    d.final.clips = refreshFlags(fn(d.final.clips as FinalClip[], d as Project), d.versions as Version[]);
   });
 }
 
@@ -871,7 +892,7 @@ export function setClipVersion(clipId: string, versionId: string) {
 
 export function moveCutTo(index: number, refTime: number, history = true) {
   const p = get().project!;
-  mutate((d) => { if (d.final) d.final.clips = moveCutFn(d.final.clips as FinalClip[], index, refTime, p.versions); }, history);
+  mutate((d) => { if (d.final) d.final.clips = refreshFlags(moveCutFn(d.final.clips as FinalClip[], index, refTime, p.versions), p.versions); }, history);
 }
 
 export function splitClipAtFinal(clipId: string, finalTime: number) {
@@ -910,8 +931,11 @@ export function setAllCrossfades(sec: number) {
 }
 
 export function resolveTie(clipId: string, versionId: string) {
-  setClipVersion(clipId, versionId);
-  mutate((d) => { const c = d.final?.clips.find((x) => x.id === clipId); if (c) c.flags.tieResolved = true; });
+  const p = get().project!;
+  const v = versionById(versionId);
+  const ref = versionById(p.referenceId);
+  if (!v) return;
+  mutateClips((clips) => clips.map((c) => (c.id === clipId ? { ...retargetClip(c, v, ref?.analysis?.loudnessDb, p.final?.autoGain ?? true), flags: { ...retargetClip(c, v, ref?.analysis?.loudnessDb, p.final?.autoGain ?? true).flags, tieResolved: true } } : c)));
 }
 
 export function updateSettings(patch: Partial<Project['settings']>) {

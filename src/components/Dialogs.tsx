@@ -33,6 +33,7 @@ export function ResultDialog() {
   const close = () => useStore.setState({ resultOpen: false });
   const ties = lay.filter((l) => l.clip.flags.tie && !l.clip.flags.tieResolved);
   const noAlt = lay.filter((l) => l.clip.flags.noAlternative);
+  const badKept = lay.filter((l) => l.clip.flags.badKept);
   const unrated = lay.filter((l) => l.clip.flags.unrated);
   const warn = warnings.filter((w) => w.severity === 'warn');
   const secName = (a: number, b: number) => p.sections.filter((s) => s.end > a + 0.5 && s.start < b - 0.5).map((s) => s.label).join(', ');
@@ -101,6 +102,11 @@ export function ResultDialog() {
           <Issue icon={<Ban size={14} />} color="text-red-300" title={`Schlechte Passagen ohne bessere Alternative (${noAlt.length})`}
             text="Diese Stellen haben in allen Versionen Note 5 oder 6 (bzw. keine bessere Bewertung). Sie wurden NICHT entfernt."
             items={noAlt.map((l) => ({ id: l.clip.id, label: `${vName(l.clip.versionId)} · ${fmtTime(l.start)}–${fmtTime(l.end)} · ${secName(l.clip.refStart, l.clip.refEnd)}` }))} onPick={(id) => { select(id); close(); }} />
+        )}
+        {badKept.length > 0 && (
+          <Issue icon={<AlertTriangle size={14} />} color="text-red-300" title={`Note 5/6 trotz besserer Alternative (${badKept.length})`}
+            text="Diese Passagen enthalten schlecht bewertete Stellen, obwohl eine andere Version dort besser bewertet ist."
+            items={badKept.map((l) => ({ id: l.clip.id, label: `${vName(l.clip.versionId)} · ${fmtTime(l.start)}–${fmtTime(l.end)}` }))} onPick={(id) => { select(id); close(); }} />
         )}
         {unrated.length > 0 && (
           <Issue icon={<HelpCircle size={14} />} color="text-ink-300" title={`Überwiegend unbewertete Passagen (${unrated.length})`}

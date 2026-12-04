@@ -119,6 +119,7 @@ export function FinalLane() {
                   {it.clip.score != null && <span className="rounded px-1" style={{ background: gradeColor(it.clip.score) }}>{it.clip.score.toFixed(1)}</span>}
                   {f.tie && !f.tieResolved && <Scale size={11} className="text-sky-300" aria-label="Gleichstand" />}
                   {f.noAlternative && <Ban size={11} className="text-red-400" aria-label="keine bessere Alternative" />}
+                  {f.badKept && <AlertTriangle size={11} className="text-red-300" aria-label="Note 5/6 trotz Alternative" />}
                   {f.unrated && <HelpCircle size={11} className="text-ink-300" aria-label="unbewertet" />}
                 </div>
               </div>

@@ -162,6 +162,24 @@ describe('Komposition', () => {
     expect(moved[i].srcStart).toBeCloseTo(0);
   });
 
+  it('Beat-Einrasten zieht keine Note-6-Stelle in den Song', () => {
+    const an = { tempo: 120, tempoConfidence: 1, beats: Array.from({ length: 120 }, (_, i) => i * 0.5 + 0.456), key: '', keyIndex: 0, keyConfidence: 1, rms: 0.1, loudnessDb: -20, analyzedAt: 0 };
+    const A = mkVersion('A', 60, [[0, 50.2, 2], [50.2, 51.2, 6], [51.2, 60, 2]], 0, { analysis: an });
+    const B = mkVersion('B', 60, [[0, 60, 3]]);
+    const res = composeBest(mkProject([A, B]), { ...opts, snapToBeats: true, minClipSec: 1 });
+    for (const c of res.clips.filter((x) => x.versionId === 'A')) expect(c.refEnd <= 50.2 + 1e-6 || c.refStart >= 51.2 - 1e-6).toBe(true);
+    expect(res.clips.every((c) => !c.flags.badKept)).toBe(true);
+  });
+
+  it('Version wechseln begrenzt den Bereich auf vorhandenes Material', () => {
+    const v1 = mkVersion('v1', 60, [[0, 60, 1]]);
+    const v2 = mkVersion('v2', 64, [[0, 64, 1]], -4);
+    const res = composeBest(mkProject([v1, v2]), opts);
+    const c = retargetClip({ ...res.clips[0], versionId: 'v2', refStart: -4 }, v1, undefined, false);
+    expect(c.refStart).toBeCloseTo(0);
+    expect(c.srcStart).toBeCloseTo(0);
+  });
+
   it('keine Mikro-Clips am Songende', () => {
     const A = mkVersion('A', 60, [[0, 60, 2]]);
     const B = mkVersion('B', 59.9, [[50, 59.9, 1]]);

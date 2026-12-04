@@ -24,7 +24,7 @@ npm run test:e2e   # End-to-End-Test im Browser (benötigt ffmpeg + Playwright/C
 | Bewertung bearbeiten | Fläche anklicken: Note, Beginn und Ende im Inspektor ändern, teilen oder löschen. Ziehen verschiebt die Fläche, die Ränder ändern ihre Länge. |
 | Bereich bewerten | **Shift** + Ziehen in einer Spur, dann 1–6 drücken (Entf löscht) |
 | A/B-Vergleich | **Tab** wechselt an derselben musikalischen Stelle zur anderen Version (A/B-Paar in der Player-Leiste wählbar) |
-| Spur manuell ausrichten | **Alt** + Ziehen der Spur oder Versatz im Inspektor (±0,01 / 0,1 / 1 s) |
+| Spur manuell ausrichten | **Alt** + Ziehen der Spur oder Versatz im Inspektor (±0,01 / 0,1 / 1 s). Eine automatische Tempozuordnung bleibt erhalten und wird nur verschoben. |
 | Struktur bearbeiten | Abschnitt anklicken: umbenennen, Typ wählen, teilen, verbinden oder löschen. Ränder und Abschnitt lassen sich ziehen, Doppelklick fügt einen Abschnitt hinzu. |
 | Kommentar | **K** oder „Kommentar“ setzt einen Kommentar an der aktuellen Position |
 | Besten Song erstellen | Button oben rechts. Danach erscheint ein Ergebnisbericht mit Gleichständen und Warnungen. |
@@ -60,7 +60,7 @@ src/
 * Jede Bewertung wird in der **lokalen Zeit** ihrer Version gespeichert.
 * Die Songstruktur liegt auf der Zeitachse der **Referenzversion** (standardmäßig die erste hochgeladene, änderbar über ★).
 * Für jede weitere Version berechnet die DTW eine **stückweise lineare Zeitzuordnung**. Damit funktionieren auch längere Intros, abweichende Tempi und verschobene Songteile. Die Anzeige verschiebt jede Spur so, dass der erste Hook übereinanderliegt.
-* Manuelle Ausrichtung ersetzt die automatische Zuordnung durch einen festen Versatz.
+* Manuelles Ausrichten verschiebt die automatische Zuordnung als Ganzes. Optional („Nur festen Versatz verwenden“) wird sie durch einen festen Versatz ersetzt.
 
 ### Zusammenstellung des besten Songs
 1. Alle Bewertungs-, Abschnitts- und Verfügbarkeitsgrenzen aller Versionen werden auf die Referenzzeit abgebildet und ergeben Elementarsegmente.
@@ -69,7 +69,8 @@ src/
 4. Schnittpunkte rasten auf Beats der Referenz ein. Danach werden die Quellbereiche über die Zeitzuordnung in die lokale Zeit jeder Version umgerechnet.
 5. Die App markiert, was eine Entscheidung braucht:
    * **Gleichstände** entscheidest du selbst.
-   * Bei **Note 5/6 ohne bessere Alternative** bleibt die Passage drin und wird markiert, sie wird nie entfernt.
+   * **Note 5/6** wird ersetzt, sobald eine andere Version dort besser bewertet ist, auch bei kurzen Stellen. Beim Beat-Einrasten rutscht keine 5/6-Stelle in den Song.
+   * Gibt es keine bessere Alternative, bleibt die Passage drin und wird markiert. Sie wird nie entfernt.
    * **Unbewertete Passagen** werden ebenfalls markiert.
 6. Der Renderer setzt die Passagen zusammen:
    * symmetrische Equal-Power-Crossfades um den Schnittpunkt
@@ -95,6 +96,7 @@ So bleibt die App vollständig offline nutzbar, ohne ca. 30 MB WebAssembly nachz
   * Gleichstand und fehlende Alternativen
   * Bearbeitungsfunktionen
   * Sample-Genauigkeit und Klickfreiheit des Renderers
+* `tests/fuzz.test.ts` prüft 400 Zufallsprojekte: Jede verbleibende Note-5/6-Stelle ist markiert, es entstehen keine Splitter-Clips.
 * `tests/analysis.test.ts` prüft an einem synthetischen Song Tempo, Abschnittsgrenzen, Hook-Erkennung und die Synchronisierung bei längerem Intro und bei anderem Tempo.
 * `e2e/run-e2e.mjs` testet im echten Browser mit drei erzeugten MP3-Versionen:
   * Upload, Analyse und Sync
