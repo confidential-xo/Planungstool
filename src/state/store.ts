@@ -91,7 +91,7 @@ export function defaultProject(name = 'Neues Projekt'): Project {
     sections: [],
     comments: [],
     final: null,
-    settings: { pxPerSec: 40, defaultCrossfadeMs: 80, switchPenalty: 1.5, minClipSec: 1.5, snapToBeats: true, abPair: [null, null] },
+    settings: { pxPerSec: 40, defaultCrossfadeMs: 80, switchPenalty: 1.5, minClipSec: 1, snapToBeats: true, abPair: [null, null] },
   };
 }
 
@@ -119,9 +119,15 @@ export async function save(explicit = false) {
 }
 
 /** Ändert das Projekt (mit Undo-Historie). */
-export function mutate(recipe: (d: Draft<Project>) => void, history = true) {
+export function mutate(recipe: (d: Draft<Project>) => void, history: boolean | 'derived' = true) {
   const p = get().project;
   if (!p) return;
+  if (history === 'derived') {
+    // Analyse-/Sync-Ergebnisse gelten für alle Zustände: auch in Undo-/Redo-Snapshots eintragen
+    const patch = (x: Project) => produce(x, (d) => { recipe(d); });
+    set((s) => ({ past: s.past.map(patch), future: s.future.map(patch) }));
+    history = false;
+  }
   const next = produce(p, (d) => { recipe(d); d.updatedAt = Date.now(); });
   if (next === p) return;
   set((s) => ({
@@ -201,6 +207,9 @@ export async function openProject(id: string) {
   } finally {
     set({ busy: null });
   }
+  const first = get().activeVersionId;
+  if (first && buffers.has(first)) engine.load({ kind: 'version', id: first }, buffers.get(first)!, 0);
+  restorePendingLive(p.id);
   // fehlende Analysen nachholen
   const missing = p.versions.filter((v) => !v.analysis && buffers.has(v.id));
   if (missing.length) await runAnalysis(missing.map((v) => v.id));
@@ -305,7 +314,7 @@ export async function runAnalysis(ids: string[]) {
     setTask(id, 'analyzing');
     try {
       const a = await analyzeBuffer(id, buf);
-      mutate((d) => { const v = d.versions.find((x) => x.id === id); if (v) v.analysis = a; }, false);
+      mutate((d) => { const v = d.versions.find((x) => x.id === id); if (v) v.analysis = a; }, 'derived');
       setTask(id, 'ready');
     } catch (e) {
       setTask(id, 'error');
@@ -324,7 +333,7 @@ async function ensureInWorker(id: string) {
   const buf = buffers.get(id);
   if (!buf) throw new Error('Audio nicht geladen');
   const a = await analyzeBuffer(id, buf);
-  mutate((d) => { const v = d.versions.find((x) => x.id === id); if (v) v.analysis = a; }, false);
+  mutate((d) => { const v = d.versions.find((x) => x.id === id); if (v) v.analysis = a; }, 'derived');
 }
 
 export async function detectStructure(history = true) {
@@ -336,8 +345,9 @@ export async function detectStructure(history = true) {
     await ensureInWorker(ref);
     const secs = await detectStructureW(ref);
     mutate((d) => {
+      if (!history && d.sections.length && !d.sections.every((x) => x.suggested)) return;
       d.sections = secs.map((s) => ({ id: uid('s'), kind: s.kind, label: s.label, start: s.start, end: s.end, confidence: s.confidence, suggested: true }));
-    }, history);
+    }, history ? true : 'derived');
     if (history) toast(`${secs.length} Abschnitte erkannt (Vorschlag)`);
   } catch (e) {
     toast('Strukturerkennung fehlgeschlagen: ' + (e as Error).message, 'error');
@@ -365,9 +375,10 @@ export async function autoAlign(id: string, history = true) {
     mutate((d) => {
       const v = d.versions.find((x) => x.id === id);
       if (!v) return;
+      if (!history && v.alignment.mode === 'manual') return;
       v.alignment = { mode: 'auto', offset: r.offset, map: r.map, confidence: r.confidence, rate: r.rate, note: r.note };
       v.alignment.offset = displayOffsetFor(v as Version, d.sections as Section[]);
-    }, history);
+    }, history ? true : 'derived');
     if (r.confidence < 0.45) toast(`Synchronisierung von "${p.versions.find((v) => v.id === id)?.name}" unsicher – bitte manuell prüfen`, 'warn');
   } catch (e) {
     toast('Synchronisierung fehlgeschlagen: ' + (e as Error).message, 'error');
@@ -506,7 +517,7 @@ export function seekDisplay(t: number, versionId?: string) {
   if (id !== get().activeVersionId || engine.source?.kind !== 'version') setActiveVersion(v.id, false);
   ensureVersionLoaded();
   closeLive(engine.position());
-  engine.seek(clamp(t - v.alignment.offset, 0, v.duration));
+  engine.seek(clamp(refToLocal(v, t), 0, v.duration));
 }
 
 export function seekLocal(versionId: string, local: number, play = false) {
@@ -587,6 +598,33 @@ export function closeLive(pos?: number) {
     const dv = d.versions.find((x) => x.id === live.versionId);
     if (dv) dv.ratings = paintRating(dv.ratings as Rating[], live.start, end, live.grade);
   });
+}
+
+/** Beim Schließen/Neuladen: laufende Bewertung synchron sichern (IndexedDB ist beim Entladen nicht garantiert) */
+export function flushOnUnload() {
+  const { live, project } = get();
+  if (live && project) {
+    const v = versionById(live.versionId);
+    const end = Math.min(v?.duration ?? 0, engine.source?.kind === 'version' && engine.source.id === live.versionId ? engine.position() : live.start);
+    if (end - live.start > 0.05) localStorage.setItem('songfusion:pendingLive', JSON.stringify({ projectId: project.id, versionId: live.versionId, start: live.start, end, grade: live.grade }));
+    closeLive(end);
+  }
+  void save();
+}
+
+function restorePendingLive(projectId: string) {
+  const raw = localStorage.getItem('songfusion:pendingLive');
+  if (!raw) return;
+  localStorage.removeItem('songfusion:pendingLive');
+  try {
+    const x = JSON.parse(raw) as { projectId: string; versionId: string; start: number; end: number; grade: Grade };
+    if (x.projectId !== projectId) return;
+    const v = versionById(x.versionId);
+    if (!v) return;
+    // nur ergänzen, falls noch nicht gespeichert
+    if (v.ratings.some((r) => Math.abs(r.start - x.start) < 1e-6 && Math.abs(r.end - x.end) < 1e-3)) return;
+    mutate((d) => { const dv = d.versions.find((y) => y.id === x.versionId); if (dv) dv.ratings = paintRating(dv.ratings as Rating[], x.start, x.end, x.grade); }, false);
+  } catch { /* ignorieren */ }
 }
 
 export function editRating(versionId: string, id: string, patch: Partial<Pick<Rating, 'start' | 'end' | 'grade'>>, history = true) {

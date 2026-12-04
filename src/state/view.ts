@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { useStore } from './store';
 import type { Project } from '../types';
+import { localToRef } from '../lib/timemap';
 
 interface View {
   scrollLeft: number;
@@ -15,8 +16,8 @@ export function geometryOf(p: Project | null) {
   if (!p || !p.versions.length) return { t0: -1, tEnd: 60, pps: p?.settings.pxPerSec ?? 40, width: 61 * (p?.settings.pxPerSec ?? 40) };
   let t0 = 0, tEnd = 10;
   for (const v of p.versions) {
-    t0 = Math.min(t0, v.alignment.offset);
-    tEnd = Math.max(tEnd, v.alignment.offset + v.duration);
+    t0 = Math.min(t0, localToRef(v, 0));
+    tEnd = Math.max(tEnd, localToRef(v, v.duration));
   }
   if (p.final) {
     const fd = p.final.clips.reduce((s, c) => s + (c.srcEnd - c.srcStart), 0);

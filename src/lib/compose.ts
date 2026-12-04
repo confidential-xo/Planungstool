@@ -5,8 +5,11 @@ import { keysCompatible, keyName } from '../analysis/rhythm';
 import { uid, clamp } from './util';
 
 /** Kosten je Sekunde pro Note (nichtlinear: schlechte Noten werden stark bestraft). */
-export const GRADE_COST: Record<number, number> = { 1: 0, 2: 1, 3: 2.2, 4: 3.8, 5: 6, 6: 9 };
-export const UNRATED_COST = 3.0;
+/** Steil ansteigend: Note 1 hat klare Priorität (eine Note-1-Passage ab ~1 s rechtfertigt zwei Versionswechsel). */
+export const GRADE_COST: Record<number, number> = { 1: 0, 2: 4, 3: 9, 4: 16, 5: 40, 6: 80 };
+export const UNRATED_COST = 12;
+/** Zusatzkosten für Note 5/6, wenn an dieser Stelle eine besser bewertete Version verfügbar ist (erzwingt Ersatz). */
+const MUST_REPLACE = 1e6;
 
 function costOf(mean: number | null, coverage: number): number {
   if (mean == null) return UNRATED_COST;
@@ -102,17 +105,20 @@ export function composeBest(project: Project, opts: ComposeOptions): ComposeResu
   // Kostenmatrix
   const V = versions.length;
   const INF = 1e12;
-  const cost: number[][] = segs.map((s) =>
-    versions.map((v) => {
-      if (!isAvailable(v, s.a, s.b)) return INF;
-      const sc = versionScore(v, s.a, s.b);
-      const base = costOf(sc.mean, sc.coverage) * (s.b - s.a);
+  const cost: number[][] = segs.map((s) => {
+    const scores = versions.map((v) => (isAvailable(v, s.a, s.b) ? versionScore(v, s.a, s.b) : null));
+    const bestRated = Math.min(...scores.map((sc) => (sc?.mean != null && sc.coverage > 0.3 ? sc.mean : Infinity)));
+    return versions.map((v, vi) => {
+      const sc = scores[vi];
+      if (!sc) return INF;
+      let base = costOf(sc.mean, sc.coverage) * (s.b - s.a);
+      if (sc.mean != null && sc.mean >= 4.5 && bestRated < 4.5) base += MUST_REPLACE * (s.b - s.a);
       // winzige Bevorzugung: Referenz, dann Nutzerwahl (bricht Gleichstände deterministisch)
       const prefIdx = opts.preferred?.indexOf(v.id) ?? -1;
       const bias = (v.id === ref.id ? -1e-6 : 0) + (prefIdx >= 0 ? -1e-5 * (10 - prefIdx) : 0);
       return base + bias;
-    }),
-  );
+    });
+  });
   // Viterbi
   const D: number[][] = segs.map(() => new Array(V).fill(INF));
   const B: number[][] = segs.map(() => new Array(V).fill(-1));
@@ -163,7 +169,11 @@ export function composeBest(project: Project, opts: ComposeOptions): ComposeResu
       const cands = [runs[i - 1], runs[i + 1]].filter((x): x is Run => !!x && isAvailable(versions[x.v], r.a, r.b));
       if (!cands.length) continue;
       const scoreOf = (x: Run) => { const sc = versionScore(versions[x.v], r.a, r.b); return costOf(sc.mean, sc.coverage); };
-      const target = cands.sort((p, q) => scoreOf(p) - scoreOf(q))[0];
+      const own = scoreOf(r);
+      // nur zusammenlegen, wenn die Bewertung dadurch nicht schlechter wird
+      const ok = cands.filter((x) => scoreOf(x) <= own + 1);
+      if (!ok.length) continue;
+      const target = ok.sort((p, q) => scoreOf(p) - scoreOf(q))[0];
       if (target === runs[i - 1]) target.b = r.b; else target.a = r.a;
       runs.splice(i, 1);
       // gleiche Nachbarn verschmelzen
@@ -175,6 +185,18 @@ export function composeBest(project: Project, opts: ComposeOptions): ComposeResu
       changed = true;
       break;
     }
+  }
+
+  // Mikro-Reste am Songanfang/-ende entfernen, wenn die Nachbarversion dort regulär beginnt/endet
+  // (z. B. 0,1 s Ausklang einer anderen Version nach dem gewählten Outro)
+  while (runs.length > 1) {
+    const lastR = runs[runs.length - 1], prev = runs[runs.length - 2];
+    const pv = versions[prev.v];
+    if (lastR.b - lastR.a < 0.25 && refToLocal(pv, prev.b) >= pv.duration - 0.05) runs.pop(); else break;
+  }
+  while (runs.length > 1) {
+    const first = runs[0], next = runs[1];
+    if (first.b - first.a < 0.25 && refToLocal(versions[next.v], next.a) <= 0.05) runs.shift(); else break;
   }
 
   // Schnittpunkte auf Beats der Referenz einrasten (max. ±0.3 s), ohne bewertete Grenzen stark zu verletzen
@@ -201,10 +223,14 @@ export function composeBest(project: Project, opts: ComposeOptions): ComposeResu
     const flags: FinalClip['flags'] = {};
     // Gleichstand: andere Versionen mit exakt gleicher (bester) Bewertung über den ganzen Clip
     if (sc.mean != null && sc.coverage > 0.5) {
+      // Vergleich auf dem Bereich, in dem beide Versionen Material haben (mind. 50 % des Clips)
       const tied = versions.filter((o) => {
-        if (o.id === v.id || !isAvailable(o, r.a, r.b)) return false;
-        const os = versionScore(o, r.a, r.b);
-        return os.mean != null && os.coverage > 0.5 && Math.abs(os.mean - sc.mean!) < 0.05 && Math.abs(os.coverage - sc.coverage) < 0.25;
+        if (o.id === v.id) return false;
+        const [oa, ob] = availableRange(o);
+        const a = Math.max(r.a, oa), b = Math.min(r.b, ob);
+        if (b - a < 0.5 * (r.b - r.a)) return false;
+        const os = versionScore(o, a, b), vs = versionScore(v, a, b);
+        return os.mean != null && vs.mean != null && os.coverage > 0.5 && vs.coverage > 0.5 && Math.abs(os.mean - vs.mean) < 0.05;
       });
       if (tied.length) { flags.tie = [v.id, ...tied.map((t) => t.id)]; flags.tieResolved = !!opts.preferred?.includes(v.id); if (!flags.tieResolved) ties++; }
     }
@@ -259,7 +285,11 @@ export function moveCut(clips: FinalClip[], i: number, t: number, versions: Vers
   const a = clips[i - 1], b = clips[i];
   const va = versions.find((v) => v.id === a.versionId), vb = versions.find((v) => v.id === b.versionId);
   if (!va || !vb) return clips;
-  const tt = clamp(t, a.refStart + 0.1, b.refEnd - 0.1);
+  // nur dorthin, wo beide Versionen Audio haben
+  const lo = Math.max(a.refStart + 0.1, localToRef(vb, 0));
+  const hi = Math.min(b.refEnd - 0.1, localToRef(va, va.duration));
+  if (hi < lo) return clips;
+  const tt = clamp(t, lo, hi);
   const out = clips.slice();
   out[i - 1] = { ...a, refEnd: tt, srcEnd: clamp(refToLocal(va, tt), 0, va.duration), score: versionScore(va, a.refStart, tt).mean };
   out[i] = { ...b, refStart: tt, srcStart: clamp(refToLocal(vb, tt), 0, vb.duration), score: versionScore(vb, tt, b.refEnd).mean };

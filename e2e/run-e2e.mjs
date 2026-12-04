@@ -13,7 +13,7 @@ mkdirSync(out, { recursive: true });
 if (!existsSync(fx + 'Song Version 1.mp3')) execFileSync('npx', ['vite-node', 'e2e/make-fixtures.ts'], { cwd: root, stdio: 'inherit' });
 if (!process.env.SKIP_BUILD) execFileSync('npx', ['vite', 'build'], { cwd: root, stdio: 'inherit' });
 
-const server = spawn('npx', ['vite', 'preview', '--port', '4319', '--strictPort'], { cwd: root, stdio: 'pipe' });
+const server = spawn('npx', ['vite', 'preview', '--port', '4319', '--strictPort'], { cwd: root, stdio: 'pipe', detached: true });
 await new Promise((r) => { server.stdout.on('data', (d) => { if (String(d).includes('4319')) r(); }); setTimeout(r, 6000); });
 
 let failures = 0;
@@ -55,6 +55,21 @@ try {
   });
   check(Math.abs(v3Hook - 26 * 120 / 124) < 0.4, `Version 3 (anderes Tempo) zeitlich zugeordnet: ref 26 s -> lokal ${v3Hook.toFixed(2)} s (erwartet ${(26 * 120 / 124).toFixed(2)})`);
   await page.screenshot({ path: out + '01-upload.png' });
+  // Anzeige-Synchronität bei anderem Tempo: Hook-Beginn (ref 87.4 s, dritter Hook) liegt bei V3 an derselben x-Position
+  const disp = await page.evaluate(() => {
+    const p = window.__sf.get().project; const v3 = p.versions[2]; const m = v3.alignment.map;
+    const toRef = (l) => { let i = 0; while (i < m.length - 2 && m[i + 1][1] < l) i++; const [r0, l0] = m[i], [r1, l1] = m[i + 1]; return r0 + (l - l0) * (r1 - r0) / (l1 - l0); };
+    return toRef(88 * 120 / 124);
+  });
+  check(Math.abs(disp - 88) < 0.5, `Spur mit anderem Tempo wird über die ganze Länge synchron angezeigt (lokal 85.2 s -> Anzeige ${disp.toFixed(2)} s, erwartet 88)`);
+  // Undo direkt nach dem Upload darf Analyse/Struktur/Sync nicht zerstören
+  await page.keyboard.press('Control+z');
+  await page.waitForTimeout(200);
+  const afterUndo = await page.evaluate(() => { const p = window.__sf.get().project; return { n: p.versions.length, an: p.versions.every((v) => v.analysis), sec: p.sections.length, map: p.versions.slice(1).every((v) => v.alignment.map) }; });
+  check(afterUndo.n === 2 && afterUndo.an && afterUndo.sec > 0 && afterUndo.map, `Undo nach Upload entfernt nur die letzte Version, Analyse/Struktur/Sync bleiben (${JSON.stringify(afterUndo)})`);
+  await page.keyboard.press('Control+Shift+z');
+  await page.waitForTimeout(200);
+  check(await page.evaluate(() => window.__sf.get().project.versions.length === 3), 'Redo stellt die Version wieder her');
 
   console.log('2) Live-Bewertung während der Wiedergabe');
   await page.click('[data-testid="version-card"]:nth-child(1)');
@@ -229,8 +244,25 @@ try {
   check(snapshot === snapshot2, 'Bewertungen, Struktur, Kommentare, Ausrichtung und finaler Song bleiben nach Neuladen erhalten');
   check(snapshot2.includes('Mein Intro') && snapshot2.includes('Hook klingt'), 'Umbenennung und Kommentar gespeichert');
   await page.waitForTimeout(500);
+  const timeTxt = await page.textContent('[data-testid="time"]');
+  check(!/\/ 0:00\.00/.test(timeTxt), `Zeitanzeige nach Neuladen zeigt Dauer (${timeTxt.trim()})`);
   await page.screenshot({ path: out + '05-reloaded.png' });
+  // laufende Bewertung überlebt Neuladen
+  await page.click('[data-testid="version-card"]:nth-child(3)');
+  await page.evaluate(() => window.__sf.engine.seek(60));
+  await page.keyboard.press('Space');
+  await page.waitForTimeout(500);
+  await page.keyboard.press('4');
+  await page.waitForTimeout(1500);
+  await page.reload();
+  await page.waitForFunction(() => window.__sf?.get().project?.versions.length === 3 && window.__sf.buffers.size === 3, null, { timeout: 60000 });
+  await page.waitForTimeout(500);
+  const kept = await page.evaluate(() => window.__sf.get().project.versions[2].ratings.filter((r) => r.grade === 4 && r.start > 59 && r.start < 62).map((r) => [r.start, r.end]));
+  check(kept.length === 1 && kept[0][1] - kept[0][0] > 1, `laufende Bewertung bleibt beim Neuladen erhalten (${JSON.stringify(kept)})`);
   await page.click('[data-testid="tab-summary"]');
+  const heads = await page.$$eval('[data-testid="comparison"] thead th', (els) => els.map((e) => e.textContent.trim()));
+  const vh = heads.slice(1, -1);
+  check(new Set(vh).size === vh.length, `Spaltenköpfe der Vergleichstabelle unterscheidbar (${vh.join(', ')})`);
   await page.screenshot({ path: out + '06-summary.png' });
 } catch (e) {
   console.error(e);
@@ -240,7 +272,7 @@ try {
   const relevant = errors.filter((e) => !/favicon/.test(e));
   check(relevant.length === 0, 'keine JS-Fehler in der Konsole' + (relevant.length ? ': ' + relevant.slice(0, 5).join(' / ') : ''));
   await browser.close();
-  server.kill();
+  try { process.kill(-server.pid, 'SIGTERM'); } catch { server.kill(); }
   console.log(failures ? `\n${failures} Prüfung(en) fehlgeschlagen` : '\nAlle E2E-Prüfungen bestanden');
   process.exit(failures ? 1 : 0);
 }

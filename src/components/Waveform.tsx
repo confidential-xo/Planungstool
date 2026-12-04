@@ -5,8 +5,12 @@ import { useStore } from '../state/store';
 
 interface Props {
   versionId: string;
-  /** Anzeigezeit (Sekunden), an der Sample 0 liegt */
+  /** Anzeigezeit (Sekunden), an der Sample 0 liegt (wenn toLocal fehlt) */
   origin: number;
+  /** optionale Abbildung Anzeigezeit -> Zeit in der Quelle (z. B. DTW-Zuordnung) */
+  toLocal?: (t: number) => number;
+  /** ändert sich, wenn sich toLocal ändert */
+  mapKey?: unknown;
   t0: number;
   pps: number;
   height: number;
@@ -16,7 +20,7 @@ interface Props {
 }
 
 /** Virtualisierte Wellenform: zeichnet nur den sichtbaren Ausschnitt. */
-export function Waveform({ versionId, origin, t0, pps, height, color, buffer }: Props) {
+export function Waveform({ versionId, origin, toLocal, mapKey, t0, pps, height, color, buffer }: Props) {
   const ref = useRef<HTMLCanvasElement>(null);
   const scrollLeft = useView((s) => s.scrollLeft);
   const viewport = useView((s) => s.viewport);
@@ -52,8 +56,10 @@ export function Waveform({ versionId, origin, t0, pps, height, color, buffer }: 
     grad.addColorStop(1, color);
     g.fillStyle = grad;
     for (let x = 0; x < w; x++) {
-      const t = t0 + (scrollLeft + x) / pps - origin;
-      const s0 = Math.floor(t * sr), s1 = Math.floor((t + 1 / pps) * sr);
+      const td = t0 + (scrollLeft + x) / pps;
+      const t = toLocal ? toLocal(td) : td - origin;
+      const tn = toLocal ? toLocal(td + 1 / pps) : td + 1 / pps - origin;
+      const s0 = Math.floor(Math.min(t, tn) * sr), s1 = Math.floor(Math.max(t, tn) * sr);
       if (s1 <= 0 || s0 >= buf.length) continue;
       let lo = 0, hi = 0;
       if (pk && sppx >= pk.spb * 2) {
@@ -67,7 +73,8 @@ export function Waveform({ versionId, origin, t0, pps, height, color, buffer }: 
       const y0 = mid - hi * amp, y1 = mid - lo * amp;
       g.fillRect(x, y0, 1, Math.max(1, y1 - y0));
     }
-  }, [versionId, origin, t0, pps, height, color, scrollLeft, viewport, tick, buffer]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [versionId, origin, mapKey, t0, pps, height, color, scrollLeft, viewport, tick, buffer]);
 
   return <canvas ref={ref} className="pointer-events-none absolute top-0" style={{ left: scrollLeft }} />;
 }

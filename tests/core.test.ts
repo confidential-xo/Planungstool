@@ -120,6 +120,56 @@ describe('Komposition', () => {
     expect(clips[2].score).toBe(5);
   });
 
+  it('Note 1 hat Priorität: kurze Note-1-Passage (1,5 s) wird übernommen', () => {
+    const A = mkVersion('A', 30, [[0, 30, 2]]);
+    const B = mkVersion('B', 30, [[0, 10, 3], [10, 11.5, 1], [11.5, 30, 3]]);
+    const res = composeBest(mkProject([A, B]), { ...opts, switchPenalty: 1.5, minClipSec: 1 });
+    expect(res.clips.map((c) => [c.versionId, c.refStart, c.refEnd])).toEqual([['A', 0, 10], ['B', 10, 11.5], ['A', 11.5, 30]]);
+  });
+
+  it('Note 6 wird ersetzt, wenn eine besser bewertete Alternative existiert – auch kurz', () => {
+    const A = mkVersion('A', 40, [[0, 20, 2], [20, 21, 6], [21, 40, 2]]);
+    const B = mkVersion('B', 40, [[0, 40, 3]]);
+    const res = composeBest(mkProject([A, B]), { ...opts, switchPenalty: 1.5, minClipSec: 1.5 });
+    const at = (t: number) => res.clips.find((c) => t >= c.refStart && t < c.refEnd)!;
+    expect(at(20.5).versionId).toBe('B');
+    expect(res.clips.some((c) => c.flags.noAlternative)).toBe(false);
+  });
+
+  it('jede verbliebene Note-5/6-Stelle ist markiert', () => {
+    const A = mkVersion('A', 40, [[0, 20, 2], [20, 21, 6], [21, 40, 2]]);
+    const B = mkVersion('B', 40, [[0, 40, 6]]);
+    const res = composeBest(mkProject([A, B]), opts);
+    const c = res.clips.find((x) => 20.5 >= x.refStart && 20.5 < x.refEnd)!;
+    expect(c.flags.noAlternative).toBe(true);
+  });
+
+  it('Gleichstand auch bei teilweise verfügbarer Version (längeres Intro)', () => {
+    const v1 = mkVersion('v1', 60, [[0, 60, 1]]);
+    const v2 = mkVersion('v2', 64, [[0, 64, 1]], -4);
+    const res = composeBest(mkProject([v1, v2]), opts);
+    expect(res.ties).toBeGreaterThan(0);
+  });
+
+  it('Schnittpunkt kann nicht in Bereiche ohne Audio verschoben werden', () => {
+    const A = mkVersion('A', 60, [[0, 20, 1], [20, 60, 5]]);
+    const B = mkVersion('B', 40, [[0, 40, 1]], 20); // B deckt ref 20–60 ab
+    const p = mkProject([A, B]);
+    const res = composeBest(p, opts);
+    const i = res.clips.findIndex((c) => c.versionId === 'B');
+    const moved = moveCut(res.clips, i, 10, [A, B]);
+    expect(moved[i].refStart).toBeCloseTo(20);
+    expect(moved[i].srcStart).toBeCloseTo(0);
+  });
+
+  it('keine Mikro-Clips am Songende', () => {
+    const A = mkVersion('A', 60, [[0, 60, 2]]);
+    const B = mkVersion('B', 59.9, [[50, 59.9, 1]]);
+    const res = composeBest(mkProject([A, B]), opts);
+    expect(res.clips.every((c) => c.refEnd - c.refStart >= 0.25)).toBe(true);
+    expect(res.clips[res.clips.length - 1].versionId).toBe('B');
+  });
+
   it('warnt bei Tempo- und Tonartunterschieden', () => {
     const an = (tempo: number, keyIndex: number) => ({ tempo, tempoConfidence: 1, beats: [], key: '', keyIndex, keyConfidence: 0.8, rms: 0.1, loudnessDb: -20, analyzedAt: 0 });
     const v1 = mkVersion('v1', 30, [[0, 15, 1], [15, 30, 5]], 0, { analysis: an(120, 0) });

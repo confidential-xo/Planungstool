@@ -7,7 +7,7 @@ import { engine } from '../audio/engine';
 import { Waveform } from './Waveform';
 import { GRADE_INFO, SECTION_INFO, gradeColor } from '../lib/grades';
 import { fmtTime, clamp } from '../lib/util';
-import { localToRef } from '../lib/timemap';
+import { localToRef, refToLocal } from '../lib/timemap';
 import { clipLayout } from '../audio/render';
 import type { Rating, Section, Version } from '../types';
 
@@ -128,8 +128,7 @@ function SectionLane() {
   const selection = useStore((s) => s.selection);
   const { t0, pps, width } = useGeometry();
   const [drag, setDrag] = useState<{ id: string; start: number; end: number } | null>(null);
-  const ref = S.versionById(project.referenceId);
-  const refOffset = ref?.alignment.offset ?? 0; // Referenz liegt immer bei Offset 0
+  const refOffset = 0; // Struktur liegt auf der Referenzachse = Anzeigeachse
   const sections = project.sections;
 
   const beginDrag = (e: RPE, s: Section, mode: 'start' | 'end' | 'move') => {
@@ -181,12 +180,14 @@ function SectionLane() {
         return (
           <div key={s.id} data-testid="section" data-label={s.label}
             className={`group absolute top-1 bottom-1 flex cursor-grab items-center overflow-hidden rounded-md px-2 text-[11px] font-semibold text-white shadow-sm ${sel ? 'ring-2 ring-white' : ''}`}
-            style={{ left, width: Math.max(2, w - 1), background: s.suggested ? `repeating-linear-gradient(135deg, ${info.color}cc 0 8px, ${info.color}99 8px 16px)` : info.color }}
+            style={{ left, width: Math.max(2, w - 1), background: s.suggested && s.confidence < 0.6 ? `repeating-linear-gradient(135deg, ${info.color}cc 0 8px, ${info.color}99 8px 16px)` : info.color }}
             title={`${s.label} · ${fmtTime(s.start)}–${fmtTime(s.end)}${s.suggested ? ` · Vorschlag (Sicherheit ${Math.round(s.confidence * 100)} %)` : ''}`}
             onPointerDown={(e) => beginDrag(e, s, 'move')}
             onDoubleClick={(e) => { e.stopPropagation(); S.seekDisplay(s.start); }}>
             <span className="truncate drop-shadow">{s.label}</span>
-            {s.suggested && <span className="ml-1 rounded bg-black/30 px-1 text-[9px] font-normal">?</span>}
+            {s.suggested && (s.confidence < 0.6
+              ? <span className="ml-1 rounded bg-black/40 px-1 text-[9px] font-normal" title="Unsicherer Vorschlag – bitte prüfen">? unsicher</span>
+              : <span className="ml-1 rounded bg-black/25 px-1 text-[9px] font-normal" title="Automatisch erkannt – noch nicht bestätigt">auto</span>)}
             <div className="absolute left-0 top-0 h-full w-1.5 cursor-ew-resize opacity-0 group-hover:opacity-100 bg-white/40" onPointerDown={(e) => beginDrag(e, s, 'start')} />
             <div className="absolute right-0 top-0 h-full w-1.5 cursor-ew-resize opacity-0 group-hover:opacity-100 bg-white/40" onPointerDown={(e) => beginDrag(e, s, 'end')} />
           </div>
@@ -208,15 +209,17 @@ function TrackLane({ v }: { v: Version }) {
   const { t0, pps, width } = useGeometry();
   const [offsetDrag, setOffsetDrag] = useState<number | null>(null);
   const [rDrag, setRDrag] = useState<{ id: string; start: number; end: number } | null>(null);
-  const offset = offsetDrag ?? v.alignment.offset;
   const isRef = project.referenceId === v.id;
-  const x = (local: number) => (local + offset - t0) * pps;
+  // Anzeige auf der Referenzachse: automatische Zuordnung (DTW) oder fester Versatz
+  const disp = (local: number) => (offsetDrag != null ? local + offsetDrag : localToRef(v, local));
+  const toLocal = (t: number) => (offsetDrag != null ? t - offsetDrag : refToLocal(v, t));
+  const x = (local: number) => (disp(local) - t0) * pps;
   const comments = project.comments.filter((c) => c.versionId === v.id);
 
   const onBgDown = (e: RPE<HTMLDivElement>) => {
     if (e.button !== 0) return;
     const rect = e.currentTarget.getBoundingClientRect();
-    const local = t0 + (e.clientX - rect.left) / pps - v.alignment.offset;
+    const local = refToLocal(v, t0 + (e.clientX - rect.left) / pps);
     if (e.altKey && !isRef) {
       // manuelle Ausrichtung
       const o0 = v.alignment.offset;
@@ -226,7 +229,7 @@ function TrackLane({ v }: { v: Version }) {
     if (e.shiftKey) {
       useStore.setState({ rangeSel: { versionId: v.id, start: local, end: local } });
       startDrag(e, (dx) => {
-        const l2 = local + dx / pps;
+        const l2 = refToLocal(v, t0 + (e.clientX - rect.left + dx) / pps);
         useStore.setState({ rangeSel: { versionId: v.id, start: Math.min(local, l2), end: Math.max(local, l2) } });
       }, (dx) => { if (Math.abs(dx) < 3) useStore.setState({ rangeSel: null }); else S.toast('Bereich gewählt – Taste 1–6 vergibt Note, Entf löscht Bewertungen darin'); });
       return;
@@ -241,7 +244,7 @@ function TrackLane({ v }: { v: Version }) {
     useStore.setState({ selection: { kind: 'rating', versionId: v.id, id: r.id }, rightTab: 'inspector', rangeSel: null });
     let cur = { id: r.id, start: r.start, end: r.end };
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const clickLocal = r.start + (e.clientX - rect.left) / pps;
+    const clickLocal = refToLocal(v, localToRef(v, r.start) + (e.clientX - rect.left) / pps);
     startDrag(e, (dx) => {
       const dt = dx / pps;
       if (mode === 'start') cur = { ...cur, start: clamp(r.start + dt, 0, r.end - 0.1) };
@@ -261,7 +264,7 @@ function TrackLane({ v }: { v: Version }) {
   return (
     <div className={`relative border-b border-ink-700 ${active ? 'bg-ink-800' : 'bg-ink-900'}`} style={{ height: TRACK_H, width }} data-testid={`track-${v.name}`} data-version={v.id}>
       <div className="absolute inset-0 cursor-text" onPointerDown={onBgDown} />
-      <Waveform versionId={v.id} origin={offset} t0={t0} pps={pps} height={TRACK_H} color="#8b93a8" />
+      <Waveform versionId={v.id} origin={0} toLocal={toLocal} mapKey={`${offsetDrag}:${v.alignment.mode}:${v.alignment.offset}:${v.alignment.map?.length}:${v.alignment.map?.[0]?.[1]}`} t0={t0} pps={pps} height={TRACK_H} color="#8b93a8" />
       {/* Bewertungen */}
       {v.ratings.map((r) => {
         const d = rDrag?.id === r.id ? rDrag : r;
@@ -269,7 +272,7 @@ function TrackLane({ v }: { v: Version }) {
         return (
           <div key={r.id} data-testid="rating" data-grade={r.grade} data-start={r.start.toFixed(3)} data-end={r.end.toFixed(3)}
             className={`group absolute top-0 h-full cursor-pointer ${sel ? 'outline outline-2 outline-white z-[2]' : ''}`}
-            style={{ left: x(d.start), width: Math.max(1, (d.end - d.start) * pps), background: `${GRADE_INFO[r.grade].color}66`, borderLeft: `2px solid ${GRADE_INFO[r.grade].color}` }}
+            style={{ left: x(d.start), width: Math.max(1, x(d.end) - x(d.start)), background: `${GRADE_INFO[r.grade].color}66`, borderLeft: `2px solid ${GRADE_INFO[r.grade].color}` }}
             title={`Note ${r.grade} – ${GRADE_INFO[r.grade].label} · ${fmtTime(r.start, true)}–${fmtTime(r.end, true)}`}
             onPointerDown={(e) => beginRatingDrag(e, r, 'move')}>
             <div className="absolute left-1 top-1 rounded px-1 text-[10px] font-bold" style={{ background: GRADE_INFO[r.grade].color, color: GRADE_INFO[r.grade].text }}>{r.grade}</div>
@@ -278,9 +281,9 @@ function TrackLane({ v }: { v: Version }) {
           </div>
         );
       })}
-      <LiveRating v={v} offset={offset} />
+      <LiveRating v={v} x={x} />
       {rangeSel?.versionId === v.id && (
-        <div className="pointer-events-none absolute top-0 h-full border-x border-white/80 bg-white/15" style={{ left: x(rangeSel.start), width: (rangeSel.end - rangeSel.start) * pps }} />
+        <div className="pointer-events-none absolute top-0 h-full border-x border-white/80 bg-white/15" style={{ left: x(rangeSel.start), width: x(rangeSel.end) - x(rangeSel.start) }} />
       )}
       {/* Kommentare */}
       {comments.map((c) => (
@@ -312,10 +315,11 @@ export function taskLabel(t: S.Task) {
 }
 
 /** Live mitwachsende Bewertung */
-function LiveRating({ v, offset }: { v: Version; offset: number }) {
+function LiveRating({ v, x }: { v: Version; x: (local: number) => number }) {
   const live = useStore((s) => s.live);
-  const { t0, pps } = useGeometry();
   const ref = useRef<HTMLDivElement>(null);
+  const xr = useRef(x);
+  xr.current = x;
   useEffect(() => {
     if (!live || live.versionId !== v.id) return;
     let raf = 0;
@@ -323,18 +327,18 @@ function LiveRating({ v, offset }: { v: Version; offset: number }) {
       const el = ref.current;
       if (el) {
         const pos = engine.source?.kind === 'version' && engine.source.id === v.id ? engine.position() : live.start;
-        el.style.width = Math.max(1, (pos - live.start) * pps) + 'px';
+        el.style.width = Math.max(1, xr.current(pos) - xr.current(live.start)) + 'px';
       }
       raf = requestAnimationFrame(loop);
     };
     loop();
     return () => cancelAnimationFrame(raf);
-  }, [live, v.id, pps]);
+  }, [live, v.id]);
   if (!live || live.versionId !== v.id) return null;
   const c = GRADE_INFO[live.grade].color;
   return (
     <div ref={ref} data-testid="live-rating" className="pointer-events-none absolute top-0 z-[2] h-full animate-pulse-slow"
-      style={{ left: (live.start + offset - t0) * pps, background: `${c}77`, borderLeft: `2px solid ${c}`, boxShadow: `inset -2px 0 0 ${c}` }}>
+      style={{ left: x(live.start), background: `${c}77`, borderLeft: `2px solid ${c}`, boxShadow: `inset -2px 0 0 ${c}` }}>
       <div className="absolute left-1 top-1 rounded px-1 text-[10px] font-bold" style={{ background: c, color: GRADE_INFO[live.grade].text }}>{live.grade} ●</div>
     </div>
   );
@@ -355,13 +359,13 @@ function MainPlayhead() {
         const src = engine.source;
         if (src?.kind === 'version') {
           const v = p.versions.find((x) => x.id === src.id);
-          if (v) t = engine.position() + v.alignment.offset;
+          if (v) t = localToRef(v, engine.position());
         } else if (src?.kind === 'final' && p.final) {
           const pos = engine.position();
           const lay = clipLayout(p.final.clips);
           const it = lay.find((l) => pos >= l.start && pos < l.end) ?? lay[lay.length - 1];
           const v = it && p.versions.find((x) => x.id === it.clip.versionId);
-          if (it && v) t = localToRef(v, it.clip.srcStart + (pos - it.start)) + (S.versionById(p.referenceId)?.alignment.offset ?? 0);
+          if (it && v) t = localToRef(v, it.clip.srcStart + (pos - it.start));
         }
         if (t == null) el.style.display = 'none';
         else {

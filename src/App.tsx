@@ -72,9 +72,10 @@ export default function App() {
     window.addEventListener('keydown', onKey);
     const unlock = () => void engine.resume();
     window.addEventListener('pointerdown', unlock);
-    const beforeUnload = () => { void S.save(); };
+    const beforeUnload = () => S.flushOnUnload();
     window.addEventListener('beforeunload', beforeUnload);
-    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('pointerdown', unlock); window.removeEventListener('beforeunload', beforeUnload); };
+    window.addEventListener('pagehide', beforeUnload);
+    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('pointerdown', unlock); window.removeEventListener('beforeunload', beforeUnload); window.removeEventListener('pagehide', beforeUnload); };
   }, []);
 
   if (!project) return <div className="flex h-screen items-center justify-center text-ink-400">SongFusion wird geladen …</div>;

@@ -339,14 +339,24 @@ function Summary() {
   );
 }
 
+/** Kurzbezeichnungen: gemeinsamen Präfix entfernen (z. B. „Song Version 1/2/3“ -> „1/2/3“) */
+export function shortNames(names: string[]): string[] {
+  if (names.length < 2) return names.map((n) => n.slice(0, 10));
+  let k = 0;
+  while (names.every((n) => n.length > k && n[k] === names[0][k])) k++;
+  while (k > 0 && names[0][k - 1] !== ' ' && names[0][k - 1] !== '_' && names[0][k - 1] !== '-') k--;
+  return names.map((n) => (n.slice(k) || n).slice(0, 10));
+}
+
 function Comparison({ p }: { p: Project }) {
   if (!p.sections.length || !p.versions.length) return null;
+  const short = shortNames(p.versions.map((v) => v.name));
   return (
     <div>
       <H>Vergleich je Songabschnitt</H>
       <div className="overflow-x-auto">
         <table className="w-full text-xs" data-testid="comparison">
-          <thead><tr className="text-ink-400"><th className="text-left font-normal">Abschnitt</th>{p.versions.map((v) => <th key={v.id} className="px-1 font-normal" title={v.name}><span className="inline-block h-2 w-2 rounded-full" style={{ background: v.color }} /> {v.name.slice(0, 6)}</th>)}<th className="font-normal">Beste</th></tr></thead>
+          <thead><tr className="text-ink-400"><th className="text-left font-normal">Abschnitt</th>{p.versions.map((v, i) => <th key={v.id} className="px-1 font-normal" title={v.name}><span className="inline-block h-2 w-2 rounded-full" style={{ background: v.color }} /> {short[i]}</th>)}<th className="font-normal">Beste</th></tr></thead>
           <tbody>
             {p.sections.map((s) => {
               const scores = p.versions.map((v) => {
